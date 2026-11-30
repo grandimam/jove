@@ -60,10 +60,11 @@ type Manifest struct {
 	DefaultEvents      []string          `json:"default_events"`
 }
 
-// JoveManifest is the App jove needs, served from publicURL. Permissions
-// are the least that covers sign-in and working on repositories: creating
-// repos (administration), code and branches (contents), pull requests,
-// reading org membership, and the user's email address.
+// JoveManifest is the App jove needs, served from publicURL. Sign-in itself
+// needs no permissions (GET /user works with none). The rest is the least
+// that covers working on repositories: creating repos (administration), code
+// and branches (contents), and pull requests. GitHub rejects account-level
+// permissions such as email_addresses in a manifest, so there are none.
 func JoveManifest(name, publicURL string) Manifest {
 	return Manifest{
 		Name:           name,
@@ -76,12 +77,10 @@ func JoveManifest(name, publicURL string) Manifest {
 		SetupOnUpdate:  true,
 		Public:         true,
 		DefaultPermissions: map[string]string{
-			"administration":  "write",
-			"contents":        "write",
-			"pull_requests":   "write",
-			"metadata":        "read",
-			"members":         "read",
-			"email_addresses": "read",
+			"administration": "write",
+			"contents":       "write",
+			"pull_requests":  "write",
+			"metadata":       "read",
 		},
 		DefaultEvents: []string{"pull_request", "repository"},
 	}

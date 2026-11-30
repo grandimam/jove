@@ -205,8 +205,8 @@ func TestSetup(t *testing.T) {
 	if len(e.code) != 14 {
 		t.Fatalf("setup code %q", e.code)
 	}
-	if resp, body := e.do(b, "GET", "/auth/github/login", nil); resp.StatusCode != 503 || !strings.Contains(body, "/setup") {
-		t.Fatalf("sign-in before setup should explain, not bounce: %d %q", resp.StatusCode, body)
+	if resp, _ := e.do(b, "GET", "/auth/github/login", nil); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/setup" {
+		t.Fatalf("sign-in before setup should go to /setup: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if resp, _ := e.do(b, "POST", "/v1/setup/manifest", api.SetupManifestRequest{Name: "x"}); resp.StatusCode != 403 {
 		t.Fatalf("manifest before verify: %d", resp.StatusCode)
@@ -224,7 +224,8 @@ func TestSetup(t *testing.T) {
 	var manifest github.Manifest
 	json.Unmarshal([]byte(m.Manifest), &manifest)
 	if !strings.Contains(m.Action, "/organizations/acme/settings/apps/new?state=") || manifest.Name != "jove-test" ||
-		manifest.CallbackURLs[0] != e.url+"/auth/github/callback" || manifest.DefaultPermissions["administration"] != "write" {
+		manifest.CallbackURLs[0] != e.url+"/auth/github/callback" || manifest.DefaultPermissions["administration"] != "write" ||
+		manifest.DefaultPermissions["email_addresses"] != "" { // GitHub rejects account permissions in manifests
 		t.Fatalf("manifest = %s / %+v", m.Action, manifest)
 	}
 	if resp, _ := e.do(b, "POST", "/v1/setup/manifest", api.SetupManifestRequest{Name: strings.Repeat("x", 40)}); resp.StatusCode != 400 {
