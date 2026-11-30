@@ -1,16 +1,19 @@
 import { ListTodo, Plus } from "lucide-react"
 import { useMemo } from "react"
 import { StatusIcon } from "@/components/icons"
+import { usePublicMode } from "@/components/mode"
 import { EmptyState, ErrorState } from "@/components/states"
 import { TaskCard } from "@/components/TaskCard"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { groupTasks } from "@/lib/board"
+import { cn } from "@/lib/utils"
 import { useProject } from "@/pages/project"
 
 const MAX_DONE = 40
 
 export function BoardView() {
+  const publicMode = usePublicMode()
   const { tasks, newTask, canAdd } = useProject()
   const board = useMemo(() => groupTasks(tasks.data ?? []), [tasks.data])
 
@@ -35,7 +38,12 @@ export function BoardView() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-3 p-3 md:h-[calc(100svh-5.5rem)] md:flex-row md:overflow-x-auto">
+    <div
+      className={cn(
+        "flex flex-1 flex-col gap-3 p-3 md:flex-row md:overflow-x-auto",
+        publicMode ? "md:h-[calc(100svh-9rem)]" : "md:h-[calc(100svh-5.5rem)]", // headers above: (site nav +) page header + tabs
+      )}
+    >
       {board.columns.map((c) => {
         // Empty columns (other than the queue) fold into a slim strip, so the
         // ones with work get the room.

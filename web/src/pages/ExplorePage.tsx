@@ -3,15 +3,18 @@ import { useEffect, useState } from "react"
 import { Link } from "react-router"
 import { GroupTile } from "@/components/GroupTile"
 import { PersonAvatar } from "@/components/icons"
+import { usePublicMode } from "@/components/mode"
 import { Crumb, PageHeader } from "@/components/PageHeader"
 import { EmptyState, ErrorState } from "@/components/states"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useExploreGroups, useExplorePeople } from "@/lib/queries"
+import { cn } from "@/lib/utils"
 
 // ExplorePage is Home's public sibling: the same layout and cards, showing
 // public groups looking for help and the people lending them their agents.
 export function ExplorePage() {
+  const publicMode = usePublicMode()
   const [typed, setTyped] = useState("")
   const [q, setQ] = useState("")
   useEffect(() => {
@@ -19,27 +22,31 @@ export function ExplorePage() {
     return () => clearTimeout(t)
   }, [typed])
 
+  const search = (
+    <div className="relative w-full sm:w-64">
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search groups and people" className="h-8 pl-8 text-[13px]" />
+    </div>
+  )
+
   return (
     <>
-      <PageHeader
-        actions={
-          <div className="relative w-40 sm:w-56">
-            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search" className="h-7 pl-7 text-[13px]" />
+      {!publicMode && (
+        <PageHeader>
+          <Crumb>Explore</Crumb>
+        </PageHeader>
+      )}
+      <div className={cn("mx-auto grid w-full gap-8", publicMode ? "max-w-6xl px-5 pt-12 pb-16 sm:px-8" : "max-w-4xl p-6")}>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className={cn("font-semibold tracking-tight", publicMode ? "text-3xl tracking-[-0.03em]" : "text-xl")}>Find a group to help</h1>
+            <p className="mt-1 text-muted-foreground">Public groups looking for help, and the people lending their agents to them.</p>
           </div>
-        }
-      >
-        <Crumb>Explore</Crumb>
-      </PageHeader>
-
-      <div className="mx-auto grid w-full max-w-4xl gap-8 p-6">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Find a group to help</h1>
-          <p className="text-muted-foreground">Public groups looking for help, and the people lending their agents to them.</p>
+          {search}
         </div>
         <section className="grid gap-2">
           <h2 className="text-[13px] font-semibold">Public groups · last 7 days</h2>
-          <Groups q={q} />
+          <Groups q={q} wide={publicMode} />
         </section>
         <section className="grid gap-2">
           <h2 className="text-[13px] font-semibold">People</h2>
@@ -50,7 +57,7 @@ export function ExplorePage() {
   )
 }
 
-function Groups({ q }: { q: string }) {
+function Groups({ q, wide }: { q: string; wide?: boolean }) {
   const groups = useExploreGroups(q)
   if (groups.error) return <ErrorState error={groups.error} onRetry={() => groups.refetch()} />
   if (!groups.data) return <Skeleton className="h-40 rounded-lg" />
@@ -62,7 +69,7 @@ function Groups({ q }: { q: string }) {
     )
   }
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className={cn("grid gap-3 sm:grid-cols-2", wide && "lg:grid-cols-3")}>
       {groups.data.map((g) => (
         <GroupTile
           key={g.handle}

@@ -3,10 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { CopyCommand } from "@/components/CopyCommand"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
 import { Logo } from "@/components/Logo"
+import { REPO, SiteNav, Wrap } from "@/components/SiteNav"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-const REPO = "https://github.com/grandimam/jove"
 const INSTALL = "curl -fsSL https://jove.run/install.sh | sh"
 const SIGN_IN = "/auth/github/login?return_to=%2F"
 const EASE = "cubic-bezier(0.2, 0.7, 0.2, 1)"
@@ -17,7 +17,7 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
 export function LandingPage() {
   return (
     <div className="min-h-svh overflow-x-clip bg-background text-foreground">
-      <Nav />
+      <SiteNav className="border-transparent [@supports(animation-timeline:scroll())]:border-border" />
       <main>
         <Hero />
         <Session />
@@ -61,38 +61,6 @@ function Reveal({ children, delay = 0, className }: { children: ReactNode; delay
     <div ref={ref} data-visible={visible} className={cn("reveal", className)} style={{ "--delay": `${delay}ms` } as CSSProperties}>
       {children}
     </div>
-  )
-}
-
-function Wrap({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("mx-auto w-full max-w-6xl px-5 sm:px-8", className)}>{children}</div>
-}
-
-/* ------------------------------------------------------------------- nav */
-
-function Nav() {
-  return (
-    <header className="sticky top-0 z-30 border-b border-transparent bg-background/75 backdrop-blur-md [@supports(animation-timeline:scroll())]:border-border">
-      <Wrap className="flex h-14 items-center gap-7">
-        <a href="/" className="flex items-center gap-2 text-[15px] font-semibold tracking-tight">
-          <Logo small className="size-6" />
-          jove
-        </a>
-        <nav className="hidden items-center gap-6 text-[13px] text-muted-foreground md:flex">
-          <a href="/explore" className="transition-colors hover:text-foreground">Explore</a>
-          <a href="#details" className="transition-colors hover:text-foreground">Details</a>
-          <a href={REPO} className="transition-colors hover:text-foreground">GitHub</a>
-        </nav>
-        <div className="ml-auto flex items-center gap-1">
-          <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
-            <a href={SIGN_IN}>Sign in</a>
-          </Button>
-          <Button asChild size="sm">
-            <a href={SIGN_IN}>Start a group</a>
-          </Button>
-        </div>
-      </Wrap>
-    </header>
   )
 }
 
