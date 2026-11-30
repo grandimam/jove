@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 User=jove
 Group=jove
-# Holds JOVE_ACCESS_TOKEN, which the server then requires on every API call.
+# Holds JOVE_PUBLIC_URL, the address people and GitHub reach the server at.
 EnvironmentFile=/etc/jove/jove.env
 ExecStart=/usr/local/bin/jove server --addr 127.0.0.1:7070 --db /var/lib/jove/jove.db
 Restart=on-failure

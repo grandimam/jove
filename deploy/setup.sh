@@ -6,6 +6,8 @@ set -euo pipefail
 
 CADDY_VERSION="${CADDY_VERSION:-2.11.9}"
 
+: "${JOVE_PUBLIC_URL:?set JOVE_PUBLIC_URL, e.g. https://jove.example.com}"
+
 # Users that own the services.
 id jove  >/dev/null 2>&1 || useradd --system --home-dir /var/lib/jove  --shell /sbin/nologin jove
 id caddy >/dev/null 2>&1 || useradd --system --home-dir /var/lib/caddy --shell /sbin/nologin caddy
@@ -13,14 +15,14 @@ install -d -o caddy -g caddy -m 750 /var/lib/caddy
 install -d -o root  -g root  -m 755 /etc/caddy
 install -d -o root  -g jove  -m 750 /etc/jove
 
-# The access token is generated once, on the host, and never overwritten.
-if [ ! -f /etc/jove/jove.env ]; then
-	umask 027
-	echo "JOVE_ACCESS_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /etc/jove/jove.env
-	chown root:jove /etc/jove/jove.env
-	chmod 640 /etc/jove/jove.env
-	echo "generated a new access token in /etc/jove/jove.env"
-fi
+# The server's environment. Secrets don't live here: the key that encrypts
+# them is created beside the database, in /var/lib/jove.
+umask 027
+touch /etc/jove/jove.env
+sed -i '/^JOVE_ACCESS_TOKEN=/d; /^JOVE_PUBLIC_URL=/d' /etc/jove/jove.env # the token was a pre-sign-in stopgap
+echo "JOVE_PUBLIC_URL=${JOVE_PUBLIC_URL}" >> /etc/jove/jove.env
+chown root:jove /etc/jove/jove.env
+chmod 640 /etc/jove/jove.env
 
 # Caddy, verified against the release's published checksums.
 if ! /usr/local/bin/caddy version 2>/dev/null | grep -q "v${CADDY_VERSION} "; then
