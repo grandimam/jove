@@ -194,9 +194,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 func (s *Server) githubLogin(w http.ResponseWriter, r *http.Request) {
 	app := s.githubApp()
 	if app == nil {
-		s.authPageLink(w, http.StatusServiceUnavailable, "Sign-in isn't set up yet",
-			"This server hasn't been connected to GitHub. If you run it, finish setup with the code from the server's log.",
-			"/setup", "Finish setup")
+		// Nobody can sign in until GitHub is connected; take whoever tried to
+		// the one-time setup.
+		http.Redirect(w, r, "/setup", http.StatusFound)
 		return
 	}
 	state := randomString()
@@ -513,10 +513,7 @@ func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge tim
 // authPage is a plain page for the redirects in the sign-in and setup flows,
 // which land outside the web app.
 func (s *Server) authPage(w http.ResponseWriter, status int, title, body string) {
-	s.authPageLink(w, status, title, body, "/", "Back to jove")
-}
-
-func (s *Server) authPageLink(w http.ResponseWriter, status int, title, body, href, label string) {
+	href, label := "/", "Back to jove"
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	w.WriteHeader(status)
