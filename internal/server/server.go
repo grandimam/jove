@@ -118,6 +118,13 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("DELETE /v1/auth/token", s.revokeToken)
 	mux.HandleFunc("POST /v1/groups", s.createGroup)
 	mux.HandleFunc("GET /v1/groups", s.listGroups)
+	mux.HandleFunc("GET /v1/groups/{group}", s.getGroup)
+	mux.HandleFunc("PATCH /v1/groups/{group}", s.updateGroup)
+	mux.HandleFunc("POST /v1/groups/{group}/join", s.joinGroup)
+	mux.HandleFunc("POST /v1/groups/{group}/leave", s.leaveGroup)
+	mux.HandleFunc("GET /v1/explore/groups", s.exploreGroups)
+	mux.HandleFunc("GET /v1/explore/people", s.explorePeople)
+	mux.HandleFunc("GET /v1/people/{handle}", s.person)
 	mux.HandleFunc("POST /v1/projects", s.createProject)
 	mux.HandleFunc("GET /v1/projects", s.listProjects)
 	mux.HandleFunc("POST /v1/projects/{owner}/{project}/tasks", s.createTask)
@@ -205,6 +212,48 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
 	groups, err := s.store.ListGroups(r.Context(), s.actor(r))
 	s.respond(w, r, http.StatusOK, groups, err)
+}
+
+func (s *Server) getGroup(w http.ResponseWriter, r *http.Request) {
+	g, err := s.store.GetGroup(r.Context(), s.actor(r), r.PathValue("group"))
+	s.respond(w, r, http.StatusOK, g, err)
+}
+
+func (s *Server) updateGroup(w http.ResponseWriter, r *http.Request) {
+	var req api.UpdateGroupRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	g, err := s.store.UpdateGroup(r.Context(), s.actor(r), r.PathValue("group"), req)
+	s.respond(w, r, http.StatusOK, g, err)
+}
+
+func (s *Server) joinGroup(w http.ResponseWriter, r *http.Request) {
+	g, err := s.store.JoinGroup(r.Context(), s.actor(r), r.PathValue("group"))
+	s.respond(w, r, http.StatusOK, g, err)
+}
+
+func (s *Server) leaveGroup(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.LeaveGroup(r.Context(), s.actor(r), r.PathValue("group")); err != nil {
+		s.respond(w, r, 0, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) exploreGroups(w http.ResponseWriter, r *http.Request) {
+	groups, err := s.store.ExploreGroups(r.Context(), s.actor(r), r.URL.Query().Get("q"))
+	s.respond(w, r, http.StatusOK, groups, err)
+}
+
+func (s *Server) explorePeople(w http.ResponseWriter, r *http.Request) {
+	people, err := s.store.ExplorePeople(r.Context(), r.URL.Query().Get("q"))
+	s.respond(w, r, http.StatusOK, people, err)
+}
+
+func (s *Server) person(w http.ResponseWriter, r *http.Request) {
+	p, err := s.store.Person(r.Context(), s.actor(r), r.PathValue("handle"))
+	s.respond(w, r, http.StatusOK, p, err)
 }
 
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {

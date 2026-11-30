@@ -93,10 +93,14 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 }
 
 // needsUser reports whether a path is part of the API that requires a
-// signed-in person. Runners authenticate with their own tokens, and setup,
-// health and the start of `jove login` are open.
+// signed-in person. Reads are open: the store shows signed-out visitors only
+// public groups, read-only. Runners authenticate with their own tokens, and
+// setup and the start of `jove login` are open.
 func needsUser(r *http.Request) bool {
 	p := r.URL.Path
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return p == "/v1/me" || p == "/v1/runners" || strings.HasPrefix(p, "/v1/auth/device/")
+	}
 	switch {
 	case !strings.HasPrefix(p, "/v1/"),
 		p == "/v1/health",

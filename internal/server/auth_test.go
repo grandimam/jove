@@ -250,8 +250,12 @@ func TestSignIn(t *testing.T) {
 	if code, _ := e.me(anon); code != 401 {
 		t.Fatalf("anonymous /v1/me: %d", code)
 	}
-	if resp, body := e.do(anon, "GET", "/v1/groups", nil); resp.StatusCode != 401 || !strings.Contains(body, api.CodeSignInRequired) {
+	// Reads are open, but signed-out visitors only ever see public groups.
+	if resp, body := e.do(anon, "GET", "/v1/groups", nil); resp.StatusCode != 200 || strings.TrimSpace(body) != "[]" {
 		t.Fatalf("anonymous /v1/groups: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := e.do(anon, "POST", "/v1/groups", api.CreateGroupRequest{Handle: "drive-by"}); resp.StatusCode != 401 || !strings.Contains(body, api.CodeSignInRequired) {
+		t.Fatalf("anonymous write: %d %s", resp.StatusCode, body)
 	}
 	if resp, _ := e.do(anon, "GET", "/v1/health", nil); resp.StatusCode != 200 {
 		t.Fatalf("health: %d", resp.StatusCode)
@@ -302,6 +306,21 @@ func TestSignIn(t *testing.T) {
 	resp, body := e.do(aisha, "POST", "/v1/groups", api.CreateGroupRequest{Handle: "weekend-hackers"})
 	if resp.StatusCode != 201 || !strings.Contains(body, `"primary_owner":"aisha-k"`) {
 		t.Fatalf("create group: %d %s", resp.StatusCode, body)
+	}
+	e.do(aisha, "POST", "/v1/projects", api.CreateProjectRequest{Owner: "weekend-hackers", Name: "recipe-app"})
+	if resp, _ := e.do(anon, "GET", "/v1/projects/weekend-hackers/recipe-app/tasks", nil); resp.StatusCode != 404 {
+		t.Fatalf("anonymous read of a private board: %d", resp.StatusCode)
+	}
+	e.do(aisha, "PATCH", "/v1/groups/weekend-hackers", map[string]string{"visibility": "public"})
+	if resp, _ := e.do(anon, "GET", "/v1/projects/weekend-hackers/recipe-app/tasks", nil); resp.StatusCode != 200 {
+		t.Fatalf("anonymous read of a public board: %d", resp.StatusCode)
+	}
+	if resp, _ := e.do(anon, "POST", "/v1/groups/weekend-hackers/join", nil); resp.StatusCode != 401 {
+		t.Fatalf("anonymous join: %d", resp.StatusCode)
+	}
+	_, body = e.do(anon, "GET", "/v1/explore/groups", nil)
+	if !strings.Contains(body, `"handle":"weekend-hackers"`) {
+		t.Fatalf("explore: %s", body)
 	}
 
 	if resp, _ := e.do(aisha, "POST", "/auth/logout", nil); resp.StatusCode != 204 {
@@ -403,7 +422,10 @@ func TestWebAppLoadsSignedOut(t *testing.T) {
 	if resp, _ := e.do(b, "HEAD", "/favicon.svg", nil); resp.StatusCode != 200 {
 		t.Fatalf("HEAD page: %d", resp.StatusCode)
 	}
-	if resp, body := e.do(b, "GET", "/v1/nope", nil); resp.StatusCode != 401 || !strings.Contains(body, api.CodeSignInRequired) {
+	if resp, body := e.do(b, "GET", "/v1/nope", nil); resp.StatusCode != 404 || !strings.Contains(body, api.CodeNotFound) {
 		t.Fatalf("unknown API path signed out: %d %q", resp.StatusCode, body)
+	}
+	if resp, _ := e.do(b, "GET", "/v1/me", nil); resp.StatusCode != 401 {
+		t.Fatalf("/v1/me signed out: %d", resp.StatusCode)
 	}
 }
