@@ -37,6 +37,21 @@ func (s *Store) GetGroup(ctx context.Context, actor User, handle string) (api.Gr
 	}
 	g.Role = role
 	g.CreatedAt = msTime(created)
+	people, err := s.groupPeople(ctx, []int64{id}, facepile)
+	if err != nil {
+		return api.Group{}, err
+	}
+	g.People = orEmpty(people[id])
+	if role != api.RoleViewer { // members see where the repos live
+		in, err := s.installationFor(ctx, `SELECT github_installation_id FROM groups WHERE owner_id = ?`, id)
+		if err != nil {
+			return api.Group{}, err
+		}
+		if in != nil {
+			acc := in.API()
+			g.GitHub = &acc
+		}
+	}
 	return g, nil
 }
 
@@ -148,7 +163,7 @@ func (s *Store) LeaveGroup(ctx context.Context, actor User, handle string) error
 func (s *Store) ExploreGroups(ctx context.Context, actor User, query string) ([]api.GroupCard, error) {
 	now := s.now()
 	sqlQuery := `
-		SELECT o.handle, o.display_name, g.description, o.created_at,
+		SELECT o.id, o.handle, o.display_name, g.description, o.created_at,
 		       (SELECT COUNT(*) FROM memberships m WHERE m.group_id = o.id),
 		       (SELECT COUNT(*) FROM projects p WHERE p.owner_id = o.id),
 		       (SELECT COUNT(*) FROM tasks t JOIN projects p ON p.id = t.project_id
@@ -161,28 +176,119 @@ func (s *Store) ExploreGroups(ctx context.Context, actor User, query string) ([]
 		       COALESCE((SELECT m.role FROM memberships m WHERE m.group_id = o.id AND m.user_id = ?), '')
 		FROM groups g JOIN owners o ON o.id = g.owner_id
 		WHERE g.visibility = 'public'`
-	args := []any{now.Add(-30 * day).UnixMilli(), now.Add(-s.onlineWindow).UnixMilli(), actor.ID}
+	args := []any{now.Add(-7 * day).UnixMilli(), now.Add(-s.onlineWindow).UnixMilli(), actor.ID}
 	if q := likePattern(query); q != "" {
 		sqlQuery += ` AND (o.handle LIKE ? ESCAPE '\' OR o.display_name LIKE ? ESCAPE '\' OR g.description LIKE ? ESCAPE '\')`
 		args = append(args, q, q, q)
 	}
-	rows, err := s.db.QueryContext(ctx, sqlQuery+` ORDER BY 8 DESC, 5 DESC, o.handle LIMIT 100`, args...)
+	rows, err := s.db.QueryContext(ctx, sqlQuery+` ORDER BY 9 DESC, 6 DESC, o.handle LIMIT 100`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	cards := []api.GroupCard{}
+	var ids []int64
 	for rows.Next() {
 		var c api.GroupCard
-		var created int64
-		if err := rows.Scan(&c.Handle, &c.DisplayName, &c.Description, &created, &c.Members, &c.Projects,
-			&c.OpenTasks, &c.Completed30d, &c.RunnersOnline, &c.Role); err != nil {
+		var id, created int64
+		if err := rows.Scan(&id, &c.Handle, &c.DisplayName, &c.Description, &created, &c.Members, &c.Projects,
+			&c.OpenTasks, &c.Completed7d, &c.RunnersOnline, &c.Role); err != nil {
 			return nil, err
 		}
 		c.CreatedAt = msTime(created)
 		cards = append(cards, c)
+		ids = append(ids, id)
 	}
-	return cards, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	people, err := s.groupPeople(ctx, ids, facepile)
+	for i := range cards {
+		cards[i].People = orEmpty(people[ids[i]])
+	}
+	return cards, err
+}
+
+// facepile is how many members a group's card shows.
+const facepile = 5
+
+// roleRank orders members owners first.
+const roleRank = `CASE m.role WHEN 'owner' THEN 0 WHEN 'maintainer' THEN 1 WHEN 'member' THEN 2 WHEN 'contributor' THEN 3 ELSE 4 END`
+
+// groupPeople returns the first limit members of each group, owners first.
+func (s *Store) groupPeople(ctx context.Context, groupIDs []int64, limit int) (map[int64][]api.Member, error) {
+	out := map[int64][]api.Member{}
+	if len(groupIDs) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(groupIDs)+1)
+	for _, id := range groupIDs {
+		args = append(args, id)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT group_id, handle, display_name, avatar_url, role, created_at FROM (
+			SELECT m.group_id, o.handle, o.display_name, u.avatar_url, m.role, m.created_at,
+			       ROW_NUMBER() OVER (PARTITION BY m.group_id ORDER BY `+roleRank+`, m.created_at, o.handle) AS n
+			FROM memberships m JOIN owners o ON o.id = m.user_id JOIN users u ON u.owner_id = m.user_id
+			WHERE m.group_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(groupIDs)), ",")+`)
+		) WHERE n <= ? ORDER BY group_id, n`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var gid, joined int64
+		var m api.Member
+		if err := rows.Scan(&gid, &m.Handle, &m.DisplayName, &m.AvatarURL, &m.Role, &joined); err != nil {
+			return nil, err
+		}
+		m.JoinedAt = msTime(joined)
+		out[gid] = append(out[gid], m)
+	}
+	return out, rows.Err()
+}
+
+// GroupMembers lists everyone in a group, owners first, with the tasks their
+// runners finished for it. Anyone who can see the group can see who's in it.
+func (s *Store) GroupMembers(ctx context.Context, actor User, group string) ([]api.Member, error) {
+	id, _, err := groupRole(ctx, s.db, actor, group)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT o.handle, o.display_name, u.avatar_url, m.role, m.created_at,
+		       (SELECT COUNT(*) FROM task_attempts a
+		         JOIN runners r ON r.id = a.runner_id
+		         JOIN tasks t ON t.id = a.task_id
+		         JOIN projects p ON p.id = t.project_id
+		         WHERE r.user_id = m.user_id AND p.owner_id = m.group_id AND a.outcome = 'succeeded')
+		FROM memberships m JOIN owners o ON o.id = m.user_id JOIN users u ON u.owner_id = m.user_id
+		WHERE m.group_id = ?
+		ORDER BY `+roleRank+`, m.created_at, o.handle`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	members := []api.Member{}
+	for rows.Next() {
+		var m api.Member
+		var joined int64
+		if err := rows.Scan(&m.Handle, &m.DisplayName, &m.AvatarURL, &m.Role, &joined, &m.Completed); err != nil {
+			return nil, err
+		}
+		m.JoinedAt = msTime(joined)
+		members = append(members, m)
+	}
+	return members, rows.Err()
+}
+
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 // personColumns selects a person and the tasks their runners finished in

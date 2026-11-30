@@ -224,7 +224,7 @@ func (s *Store) ListGroups(ctx context.Context, actor User) ([]api.Group, error)
 
 func (s *Store) queryGroups(ctx context.Context, actor User, filter string, args ...any) ([]api.Group, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT o.handle, o.display_name, g.visibility, g.join_policy, m.role, COALESCE(po.handle, ''), o.created_at,
+		SELECT o.id, o.handle, o.display_name, g.visibility, g.join_policy, m.role, COALESCE(po.handle, ''), o.created_at,
 		       g.description,
 		       (SELECT COUNT(*) FROM memberships x WHERE x.group_id = o.id),
 		       (SELECT COUNT(*) FROM projects p WHERE p.owner_id = o.id)
@@ -239,17 +239,27 @@ func (s *Store) queryGroups(ctx context.Context, actor User, filter string, args
 	}
 	defer rows.Close()
 	groups := []api.Group{}
+	var ids []int64
 	for rows.Next() {
 		var g api.Group
-		var created int64
-		if err := rows.Scan(&g.Handle, &g.DisplayName, &g.Visibility, &g.JoinPolicy, &g.Role, &g.PrimaryOwner, &created,
+		var id, created int64
+		if err := rows.Scan(&id, &g.Handle, &g.DisplayName, &g.Visibility, &g.JoinPolicy, &g.Role, &g.PrimaryOwner, &created,
 			&g.Description, &g.Members, &g.Projects); err != nil {
 			return nil, err
 		}
 		g.CreatedAt = msTime(created)
 		groups = append(groups, g)
+		ids = append(ids, id)
 	}
-	return groups, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	people, err := s.groupPeople(ctx, ids, facepile)
+	for i := range groups {
+		groups[i].People = orEmpty(people[ids[i]])
+	}
+	return groups, err
 }
 
 // CreateProject creates a project in the actor's own namespace or in a group
@@ -298,7 +308,7 @@ func (s *Store) CreateProject(ctx context.Context, actor User, req api.CreatePro
 // can see when owner is empty.
 func (s *Store) ListProjects(ctx context.Context, actor User, owner string) ([]api.Project, error) {
 	query := `
-		SELECT o.handle, p.name, p.repo_url, p.created_at
+		SELECT o.handle, p.name, p.repo_url, p.github_repo, p.created_at
 		FROM projects p
 		JOIN owners o ON o.id = p.owner_id
 		WHERE (p.owner_id = ? OR p.owner_id IN (SELECT group_id FROM memberships WHERE user_id = ?))`
@@ -310,7 +320,7 @@ func (s *Store) ListProjects(ctx context.Context, actor User, owner string) ([]a
 			return nil, err
 		}
 		query = `
-			SELECT o.handle, p.name, p.repo_url, p.created_at
+			SELECT o.handle, p.name, p.repo_url, p.github_repo, p.created_at
 			FROM projects p JOIN owners o ON o.id = p.owner_id
 			WHERE p.owner_id = ?`
 		args = []any{ownerID}
@@ -324,7 +334,7 @@ func (s *Store) ListProjects(ctx context.Context, actor User, owner string) ([]a
 	for rows.Next() {
 		var p api.Project
 		var created int64
-		if err := rows.Scan(&p.Owner, &p.Name, &p.RepoURL, &created); err != nil {
+		if err := rows.Scan(&p.Owner, &p.Name, &p.RepoURL, &p.GitHubRepo, &created); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = msTime(created)

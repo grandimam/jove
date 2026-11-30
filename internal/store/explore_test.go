@@ -128,3 +128,43 @@ func TestExplore(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestGroupMembers(t *testing.T) {
+	ctx := context.Background()
+	s, aisha := setup(t) // weekend-hackers, private, aisha owns it
+	eve := user(t, s, "eve")
+	anon := User{}
+
+	// Private groups keep their members to themselves.
+	for _, u := range []User{eve, anon} {
+		_, err := s.GroupMembers(ctx, u, "weekend-hackers")
+		wantKind(t, err, ErrNotFound)
+	}
+	if _, err := s.UpdateGroup(ctx, aisha, "weekend-hackers", api.UpdateGroupRequest{Visibility: ptr("public")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.JoinGroup(ctx, eve, "weekend-hackers"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Public: anyone sees who's in it, owners first.
+	members, err := s.GroupMembers(ctx, anon, "weekend-hackers")
+	if err != nil || len(members) != 2 || members[0].Handle != "aisha" || members[0].Role != api.RoleOwner ||
+		members[1].Handle != "eve" || members[1].Role != api.RoleContributor {
+		t.Fatalf("members = %+v, %v", members, err)
+	}
+	g, err := s.GetGroup(ctx, anon, "weekend-hackers")
+	if err != nil || len(g.People) != 2 || g.People[0].Handle != "aisha" {
+		t.Fatalf("group people = %+v, %v", g.People, err)
+	}
+	cards, err := s.ExploreGroups(ctx, anon, "")
+	if err != nil || len(cards) != 1 || len(cards[0].People) != 2 {
+		t.Fatalf("card people = %+v, %v", cards, err)
+	}
+	groups, err := s.ListGroups(ctx, eve)
+	if err != nil || len(groups) != 1 || len(groups[0].People) != 2 {
+		t.Fatalf("listed people = %+v, %v", groups, err)
+	}
+	_, err = s.GroupMembers(ctx, aisha, "aisha")
+	wantKind(t, err, ErrInvalid) // a person, not a group
+}

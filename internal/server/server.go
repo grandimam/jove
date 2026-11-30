@@ -59,8 +59,9 @@ type Server struct {
 	handler http.Handler
 	hub     hub
 
-	appMu sync.RWMutex
-	app   *github.App // nil until GitHub is connected
+	appMu    sync.RWMutex
+	app      *github.App // nil until GitHub is connected
+	ghTokens tokenCache  // installation tokens
 
 	setupMu       sync.Mutex
 	setupSessions map[string]time.Time // setup cookie → expiry
@@ -107,9 +108,12 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("POST /v1/setup/manifest", s.setupManifest)
 	mux.HandleFunc("GET /setup/github/created", s.setupCreated)
 	mux.HandleFunc("POST /webhooks/github", s.webhook)
-	mux.HandleFunc("GET /github/installed", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/?installed=1", http.StatusFound)
-	})
+	mux.HandleFunc("GET /github/installed", s.githubInstalled)
+	mux.HandleFunc("GET /v1/github/installations", s.listInstallations)
+	mux.HandleFunc("PUT /v1/groups/{group}/github", s.linkGroupGitHub)
+	mux.HandleFunc("DELETE /v1/groups/{group}/github", s.unlinkGroupGitHub)
+	mux.HandleFunc("GET /v1/groups/{group}/github/repos", s.groupRepos)
+	mux.HandleFunc("PUT /v1/projects/{owner}/{project}/repo", s.setProjectRepo)
 	mux.HandleFunc("POST /v1/auth/device", s.deviceStart)
 	mux.HandleFunc("POST /v1/auth/device/token", s.deviceToken)
 	mux.HandleFunc("GET /v1/auth/device/{code}", s.deviceInfo)
@@ -119,6 +123,10 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("POST /v1/groups", s.createGroup)
 	mux.HandleFunc("GET /v1/groups", s.listGroups)
 	mux.HandleFunc("GET /v1/groups/{group}", s.getGroup)
+	mux.HandleFunc("GET /v1/groups/{group}/members", func(w http.ResponseWriter, r *http.Request) {
+		m, err := s.store.GroupMembers(r.Context(), s.actor(r), r.PathValue("group"))
+		s.respond(w, r, http.StatusOK, m, err)
+	})
 	mux.HandleFunc("PATCH /v1/groups/{group}", s.updateGroup)
 	mux.HandleFunc("POST /v1/groups/{group}/join", s.joinGroup)
 	mux.HandleFunc("POST /v1/groups/{group}/leave", s.leaveGroup)
@@ -256,13 +264,34 @@ func (s *Server) person(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, r, http.StatusOK, p, err)
 }
 
+// createProject creates the project, then connects or creates its
+// repository if asked. A failed repository step leaves the project in place
+// and says why, so it can be connected later from Settings.
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateProjectRequest
 	if !s.decode(w, r, &req) {
 		return
 	}
 	p, err := s.store.CreateProject(r.Context(), s.actor(r), req)
-	s.respond(w, r, http.StatusCreated, p, err)
+	if err != nil || req.Repo == nil {
+		s.respond(w, r, http.StatusCreated, p, err)
+		return
+	}
+	repo, warning, err := s.resolveRepo(r.Context(), s.actor(r), req.Owner, *req.Repo)
+	if err != nil {
+		var ue *userError
+		if errors.As(err, &ue) {
+			p.Warning = "The project was created, but not its repository: " + ue.msg
+		} else {
+			s.log.Error("setting up the repository", "project", p.Ref(), "err", err)
+			p.Warning = "The project was created, but GitHub didn't set up the repository. Connect it from the project's settings."
+		}
+		s.reply(w, http.StatusCreated, p)
+		return
+	}
+	connected, err := s.store.SetProjectRepo(r.Context(), s.actor(r), req.Owner, req.Name, repo)
+	connected.Warning = warning
+	s.respond(w, r, http.StatusCreated, connected, err)
 }
 
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {

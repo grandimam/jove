@@ -119,14 +119,56 @@ type Group struct {
 	Description  string    `json:"description,omitempty"`
 	Members      int       `json:"members"`
 	Projects     int       `json:"projects"`
+	// GitHub is where the group's repositories live, once an owner links it.
+	GitHub *GitHubAccount `json:"github,omitempty"`
+	// People is the first few members, owners first, for a glance at who's in it.
+	People []Member `json:"people"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
 type Project struct {
-	Owner     string    `json:"owner"`
-	Name      string    `json:"name"`
-	RepoURL   string    `json:"repo_url,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Owner      string    `json:"owner"`
+	Name       string    `json:"name"`
+	RepoURL    string    `json:"repo_url,omitempty"`
+	GitHubRepo string    `json:"github_repo,omitempty"` // owner/name, once connected through the GitHub App
+	CreatedAt  time.Time `json:"created_at"`
+	Warning    string    `json:"warning,omitempty"` // something the person should know about the last change
+}
+
+// GitHubAccount is a GitHub user or organization where the jove GitHub App
+// is installed.
+type GitHubAccount struct {
+	InstallationID      int64  `json:"installation_id"`
+	Account             string `json:"account"`
+	AccountType         string `json:"account_type"`         // "User" or "Organization"
+	RepositorySelection string `json:"repository_selection"` // "all" or "selected"
+	ManageURL           string `json:"manage_url"`           // where to change which repos it can reach
+}
+
+type LinkGitHubRequest struct {
+	InstallationID int64 `json:"installation_id"`
+}
+
+// Repo is a GitHub repository a project can use.
+type Repo struct {
+	FullName      string `json:"full_name"`
+	HTMLURL       string `json:"html_url"`
+	Private       bool   `json:"private"`
+	Description   string `json:"description,omitempty"`
+	DefaultBranch string `json:"default_branch,omitempty"`
+}
+
+// ProjectRepoRequest connects a project to an existing repository, or
+// creates a new one, in the group's linked GitHub account.
+type ProjectRepoRequest struct {
+	Connect string          `json:"connect,omitempty"` // owner/name
+	Create  *NewRepoRequest `json:"create,omitempty"`
+}
+
+type NewRepoRequest struct {
+	Name        string `json:"name"`
+	Private     bool   `json:"private"`
+	Description string `json:"description,omitempty"`
 }
 
 // Ref returns "owner/name".
@@ -313,10 +355,21 @@ type GroupCard struct {
 	Members       int       `json:"members"`
 	Projects      int       `json:"projects"`
 	OpenTasks     int       `json:"open_tasks"`
-	Completed30d  int       `json:"completed_30d"`
+	Completed7d   int       `json:"completed_7d"`
 	RunnersOnline int       `json:"runners_online"`
 	Role          string    `json:"role,omitempty"` // the caller's role, if they're a member
 	CreatedAt     time.Time `json:"created_at"`
+	People        []Member  `json:"people"` // the first few members, owners first
+}
+
+// Member is someone in a group.
+type Member struct {
+	Handle      string    `json:"handle"`
+	DisplayName string    `json:"display_name,omitempty"`
+	AvatarURL   string    `json:"avatar_url,omitempty"`
+	Role        string    `json:"role"`
+	Completed   int       `json:"completed"` // tasks their runners finished for this group (full list only)
+	JoinedAt    time.Time `json:"joined_at"`
 }
 
 // Person is someone as Explore and their profile show them. Only people in
@@ -332,9 +385,10 @@ type Person struct {
 }
 
 type CreateProjectRequest struct {
-	Owner   string `json:"owner"`
-	Name    string `json:"name"`
-	RepoURL string `json:"repo_url,omitempty"`
+	Owner   string              `json:"owner"`
+	Name    string              `json:"name"`
+	RepoURL string              `json:"repo_url,omitempty"`
+	Repo    *ProjectRepoRequest `json:"repo,omitempty"` // connect or create through the GitHub App
 }
 
 type CreateTaskRequest struct {

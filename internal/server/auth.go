@@ -100,7 +100,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 func needsUser(r *http.Request) bool {
 	p := r.URL.Path
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return p == "/v1/me" || p == "/v1/runners" || strings.HasPrefix(p, "/v1/auth/device/")
+		return p == "/v1/me" || p == "/v1/runners" || p == "/v1/github/installations" || strings.HasPrefix(p, "/v1/auth/device/")
 	}
 	switch {
 	case !strings.HasPrefix(p, "/v1/"),
@@ -430,7 +430,9 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		s.replyError(w, http.StatusUnauthorized, api.CodeUnauthorized, "bad signature")
 		return
 	}
-	s.log.Info("github webhook", "event", r.Header.Get("X-GitHub-Event"), "delivery", r.Header.Get("X-GitHub-Delivery"))
+	event := r.Header.Get("X-GitHub-Event")
+	s.log.Info("github webhook", "event", event, "delivery", r.Header.Get("X-GitHub-Delivery"))
+	s.handleWebhook(r.Context(), event, body)
 	w.WriteHeader(http.StatusNoContent)
 }
 

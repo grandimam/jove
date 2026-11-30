@@ -61,10 +61,11 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"id": 42, "slug": "jove-test", "html_url": "https://github.com/apps/jove-test",
-			"client_id": "Iv1.client", "client_secret": "shh", "webhook_secret": "whsec", "pem": "PEM",
+			"client_id": "Iv1.client", "client_secret": "shh", "webhook_secret": "whsec", "pem": fakeAppKey,
 			"owner": map[string]string{"login": "aisha-k"},
 		})
 	})
+	fakeRepos(t, mux)
 	gh := httptest.NewServer(mux)
 	t.Cleanup(gh.Close)
 	return gh
