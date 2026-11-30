@@ -2,8 +2,10 @@ import type {
   AuthStatus,
   CreateTaskRequest,
   Group,
+  GroupCard,
   Insights,
   Me,
+  Person,
   Project,
   Runner,
   SetupManifest,
@@ -59,6 +61,14 @@ export const api = {
 
   me: () => request<Me>("GET", "/v1/me"),
   groups: () => request<Group[]>("GET", "/v1/groups"),
+  group: (handle: string) => request<Group>("GET", `/v1/groups/${enc(handle)}`),
+  updateGroup: (handle: string, patch: { description?: string; visibility?: "public" | "private"; display_name?: string }) =>
+    request<Group>("PATCH", `/v1/groups/${enc(handle)}`, patch),
+  joinGroup: (handle: string) => request<Group>("POST", `/v1/groups/${enc(handle)}/join`),
+  leaveGroup: (handle: string) => request<void>("POST", `/v1/groups/${enc(handle)}/leave`),
+  exploreGroups: (q: string) => request<GroupCard[]>("GET", `/v1/explore/groups?q=${enc(q)}`),
+  explorePeople: (q: string) => request<Person[]>("GET", `/v1/explore/people?q=${enc(q)}`),
+  person: (handle: string) => request<Person>("GET", `/v1/people/${enc(handle)}`),
   createGroup: (handle: string, displayName?: string) =>
     request<Group>("POST", "/v1/groups", { handle, display_name: displayName || undefined }),
   projects: (owner?: string) => request<Project[]>("GET", owner ? `/v1/projects?owner=${enc(owner)}` : "/v1/projects"),

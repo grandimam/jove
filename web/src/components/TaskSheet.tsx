@@ -19,11 +19,13 @@ export function TaskSheet({
   owner,
   project,
   number,
+  readOnly = false,
   onClose,
 }: {
   owner: string
   project: string
   number?: number
+  readOnly?: boolean
   onClose: () => void
 }) {
   const task = useTask(owner, project, number)
@@ -31,7 +33,7 @@ export function TaskSheet({
     <Sheet open={number !== undefined} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
         {task.data ? (
-          <TaskDetailView task={task.data} owner={owner} project={project} />
+          <TaskDetailView task={task.data} owner={owner} project={project} readOnly={readOnly} />
         ) : task.error ? (
           <SheetHeader>
             <SheetTitle>Couldn't load #{number}</SheetTitle>
@@ -50,11 +52,11 @@ export function TaskSheet({
   )
 }
 
-function TaskDetailView({ task, owner, project }: { task: TaskDetail; owner: string; project: string }) {
+function TaskDetailView({ task, owner, project, readOnly }: { task: TaskDetail; owner: string; project: string; readOnly: boolean }) {
   const cancel = useTaskAction(owner, project, "cancel")
   const retry = useTaskAction(owner, project, "retry")
-  const canCancel = ["queued", "running", "review"].includes(task.status)
-  const canRetry = task.status === "failed" || task.status === "canceled"
+  const canCancel = !readOnly && ["queued", "running", "review"].includes(task.status)
+  const canRetry = !readOnly && (task.status === "failed" || task.status === "canceled")
 
   return (
     <>

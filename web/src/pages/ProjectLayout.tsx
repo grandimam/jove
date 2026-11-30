@@ -1,4 +1,5 @@
-import { Plus } from "lucide-react"
+import { LogIn, Plus, UserPlus } from "lucide-react"
+import { toast } from "sonner"
 import { useEffect, useState } from "react"
 import { Link, NavLink, Navigate, Outlet, useParams, useSearchParams } from "react-router"
 import { Kbd } from "@/components/Kbd"
@@ -7,7 +8,8 @@ import { Crumb, PageHeader } from "@/components/PageHeader"
 import { TaskSheet } from "@/components/TaskSheet"
 import { Button } from "@/components/ui/button"
 import { APIError } from "@/lib/api"
-import { useProjectRunners, useProjects, useTasks } from "@/lib/queries"
+import { usePublicMode } from "@/components/mode"
+import { can, useGroup, useGroupMembership, useMe, useProjectRunners, useProjects, useTasks } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 import type { ProjectContext } from "@/pages/project"
@@ -28,11 +30,20 @@ export function ProjectLayout() {
   const tasks = useTasks(owner, project)
   const runners = useProjectRunners(owner, project)
   const projects = useProjects(owner)
+  const group = useGroup(owner)
+  const me = useMe()
+  const publicMode = usePublicMode()
+  const { join } = useGroupMembership(owner)
   const [newTask, setNewTask] = useState(false)
+  // A personal project's owner is a person, not a group.
+  const role = group.data?.role ?? (me.data?.handle === owner ? "owner" : "viewer")
+  const canAdd = can.addTasks(role)
+  const canRun = can.runTasks(role)
 
   // "c" or "n" opens the new-task dialog, unless you're typing somewhere.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (!canAdd) return
       const target = e.target as HTMLElement
       if (!["c", "n"].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey || target.isContentEditable) return
       if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.closest("[role=dialog]")) return
@@ -41,7 +52,7 @@ export function ProjectLayout() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  }, [canAdd])
 
   if (tasks.error instanceof APIError && tasks.error.status === 404) {
     return <NotFoundPage message={tasks.error.message} />
@@ -55,6 +66,8 @@ export function ProjectLayout() {
     tasks,
     runners,
     newTask: () => setNewTask(true),
+    canAdd,
+    canRun,
   }
 
   return (
@@ -73,9 +86,31 @@ export function ProjectLayout() {
               <span className={cn("size-1.5 rounded-full", online > 0 ? "bg-review" : "bg-muted-foreground/50")} />
               {online}/{runners.data?.length ?? 0} runners
             </Link>
-            <Button size="sm" className="h-7" onClick={() => setNewTask(true)}>
-              <Plus /> New task <Kbd>C</Kbd>
-            </Button>
+            {canAdd ? (
+              <Button size="sm" className="h-7" onClick={() => setNewTask(true)}>
+                <Plus /> New task <Kbd>C</Kbd>
+              </Button>
+            ) : publicMode ? (
+              <Button asChild size="sm" className="h-7">
+                <a href={`/auth/github/login?return_to=${encodeURIComponent(`/${owner}/${project}`)}`}>
+                  <LogIn /> Sign in to help
+                </a>
+              </Button>
+            ) : role === "viewer" && group.data ? (
+              <Button
+                size="sm"
+                className="h-7"
+                disabled={join.isPending}
+                onClick={() =>
+                  join.mutate(undefined, {
+                    onSuccess: () => toast.success(`You joined ${owner}`, { description: "Start a runner to work on its tasks." }),
+                    onError: (e) => toast.error(e.message),
+                  })
+                }
+              >
+                <UserPlus /> Join to help
+              </Button>
+            ) : null}
           </>
         }
       >
@@ -105,10 +140,11 @@ export function ProjectLayout() {
         <Outlet context={ctx} />
       </div>
 
-      <NewTaskDialog open={newTask} onOpenChange={setNewTask} owner={owner} project={project} />
+      {canAdd && <NewTaskDialog open={newTask} onOpenChange={setNewTask} owner={owner} project={project} />}
       <TaskSheet
         owner={owner}
         project={project}
+        readOnly={!canAdd}
         number={taskNumber}
         onClose={() =>
           setParams((p) => {

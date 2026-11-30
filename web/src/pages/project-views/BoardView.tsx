@@ -11,7 +11,7 @@ import { useProject } from "@/pages/project"
 const MAX_DONE = 40
 
 export function BoardView() {
-  const { tasks, newTask } = useProject()
+  const { tasks, newTask, canAdd } = useProject()
   const board = useMemo(() => groupTasks(tasks.data ?? []), [tasks.data])
 
   if (tasks.isPending) {
@@ -27,7 +27,7 @@ export function BoardView() {
   if (tasks.data.length === 0) {
     return (
       <div className="p-6">
-        <EmptyState icon={ListTodo} title="No tasks yet" action={<Button onClick={newTask}>Create the first task</Button>}>
+        <EmptyState icon={ListTodo} title="No tasks yet" action={canAdd && <Button onClick={newTask}>Create the first task</Button>}>
           Describe what done looks like. The group's runners pick tasks up in priority order.
         </EmptyState>
       </div>
@@ -59,7 +59,7 @@ export function BoardView() {
               <StatusIcon status={c.status} />
               <span className="text-[13px] font-medium">{c.title}</span>
               <span className="text-[13px] text-muted-foreground tabular-nums">{c.tasks.length}</span>
-              {c.status === "queued" && (
+              {c.status === "queued" && canAdd && (
                 <Button variant="ghost" size="icon" className="ml-auto size-6 text-muted-foreground" onClick={newTask} aria-label="New task">
                   <Plus />
                 </Button>

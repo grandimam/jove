@@ -9,6 +9,7 @@ import { keys } from "@/lib/queries"
 import { HomePage } from "@/pages/HomePage"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 import { ActivatePage } from "@/pages/ActivatePage"
+import { ExplorePage } from "@/pages/ExplorePage"
 import { OwnerPage } from "@/pages/OwnerPage"
 import { BoardView } from "@/pages/project-views/BoardView"
 import { InsightsTab } from "@/pages/project-views/InsightsTab"
@@ -40,6 +41,7 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <HomePage /> },
       { path: "/activate", element: <ActivatePage /> },
+      { path: "/explore", element: <ExplorePage /> },
       { path: "/:owner", element: <OwnerPage /> },
       {
         path: "/:owner/:project",

@@ -3,7 +3,7 @@
 export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "canceled"
 export type Priority = "low" | "normal" | "high"
 export type Outcome = "running" | "succeeded" | "failed" | "expired" | "released" | "canceled"
-export type Role = "owner" | "maintainer" | "member" | "contributor" | "requester"
+export type Role = "owner" | "maintainer" | "member" | "contributor" | "requester" | "viewer"
 
 export interface Me {
   handle: string
@@ -34,6 +34,32 @@ export interface Group {
   join_policy: "invite" | "request" | "open"
   role: Role
   primary_owner: string
+  description?: string
+  members: number
+  projects: number
+  created_at: string
+}
+
+export interface GroupCard {
+  handle: string
+  display_name?: string
+  description?: string
+  members: number
+  projects: number
+  open_tasks: number
+  completed_30d: number
+  runners_online: number
+  role?: Role
+  created_at: string
+}
+
+export interface Person {
+  handle: string
+  display_name?: string
+  avatar_url?: string
+  github_login?: string
+  groups: string[]
+  completed: number
   created_at: string
 }
 

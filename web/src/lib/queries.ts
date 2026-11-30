@@ -22,16 +22,74 @@ export function useAuthStatus() {
   return useQuery({ queryKey: keys.auth, queryFn: api.authStatus, retry: 1, staleTime: Infinity })
 }
 
+// useViewer says whether someone is signed in (or in local dev mode).
+export function useViewer() {
+  const status = useAuthStatus()
+  return { signedIn: !!(status.data?.signed_in || status.data?.dev), status }
+}
+
 export function useMe() {
-  return useQuery({ queryKey: keys.me, queryFn: api.me, retry: false, staleTime: 5 * 60_000 })
+  const { signedIn } = useViewer()
+  return useQuery({ queryKey: keys.me, queryFn: api.me, retry: false, staleTime: 5 * 60_000, enabled: signedIn })
+}
+
+export function useGroup(handle: string) {
+  return useQuery({ queryKey: ["group", handle], queryFn: () => api.group(handle), retry: false, enabled: handle !== "" })
+}
+
+export function usePerson(handle: string, enabled = true) {
+  return useQuery({ queryKey: ["person", handle], queryFn: () => api.person(handle), retry: false, enabled })
+}
+
+export function useExploreGroups(q: string) {
+  return useQuery({ queryKey: ["explore", "groups", q], queryFn: () => api.exploreGroups(q), placeholderData: (p) => p })
+}
+
+export function useExplorePeople(q: string) {
+  return useQuery({ queryKey: ["explore", "people", q], queryFn: () => api.explorePeople(q), placeholderData: (p) => p })
+}
+
+// useGroupMembership joins or leaves a group, and refreshes what depends on it.
+export function useGroupMembership(handle: string) {
+  const qc = useQueryClient()
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["group", handle] })
+    qc.invalidateQueries({ queryKey: keys.groups })
+    qc.invalidateQueries({ queryKey: ["explore"] })
+  }
+  return {
+    join: useMutation({ mutationFn: () => api.joinGroup(handle), onSuccess: refresh }),
+    leave: useMutation({ mutationFn: () => api.leaveGroup(handle), onSuccess: refresh }),
+  }
+}
+
+export function useUpdateGroup(handle: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (patch: Parameters<typeof api.updateGroup>[1]) => api.updateGroup(handle, patch),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["group", handle] })
+      qc.invalidateQueries({ queryKey: keys.groups })
+      qc.invalidateQueries({ queryKey: ["explore"] })
+    },
+  })
+}
+
+// Who can do what, mirroring the server's rules.
+export const can = {
+  addTasks: (role?: string) => ["owner", "maintainer", "member", "requester"].includes(role ?? ""),
+  runTasks: (role?: string) => ["owner", "maintainer", "member", "contributor"].includes(role ?? ""),
+  manage: (role?: string) => ["owner", "maintainer"].includes(role ?? ""),
 }
 
 export function useGroups() {
-  return useQuery({ queryKey: keys.groups, queryFn: api.groups })
+  const { signedIn } = useViewer()
+  return useQuery({ queryKey: keys.groups, queryFn: api.groups, enabled: signedIn })
 }
 
 export function useProjects(owner?: string) {
-  return useQuery({ queryKey: keys.projects(owner), queryFn: () => api.projects(owner) })
+  const { signedIn } = useViewer()
+  return useQuery({ queryKey: keys.projects(owner), queryFn: () => api.projects(owner), enabled: signedIn || !!owner })
 }
 
 export function useTasks(owner: string, project: string) {
@@ -51,7 +109,8 @@ export function useProjectRunners(owner: string, project: string) {
 }
 
 export function useMyRunners() {
-  return useQuery({ queryKey: keys.myRunners, queryFn: api.myRunners, refetchInterval: 5000 })
+  const { signedIn } = useViewer()
+  return useQuery({ queryKey: keys.myRunners, queryFn: api.myRunners, refetchInterval: 5000, enabled: signedIn })
 }
 
 export function useInsights(owner: string, project: string | undefined, days: number) {

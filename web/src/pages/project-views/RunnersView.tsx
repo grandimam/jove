@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
 import { useProject } from "@/pages/project"
 
 export function RunnersView() {
-  const { owner, project, runners } = useProject()
+  const { owner, project, runners, canRun } = useProject()
   const [adding, setAdding] = useState(false)
   const list = runners.data ?? []
   const online = list.filter((r) => r.online).length
@@ -26,13 +26,15 @@ export function RunnersView() {
             {list.length > 0 && ` ${online} of ${list.length} online.`}
           </p>
         </div>
-        <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-          <Plus /> Add a runner
-        </Button>
+        {canRun && (
+          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+            <Plus /> Add a runner
+          </Button>
+        )}
       </div>
 
       {list.length === 0 ? (
-        <EmptyState icon={Cpu} title="No runners yet" action={<Button onClick={() => setAdding(true)}>Add a runner</Button>}>
+        <EmptyState icon={Cpu} title="No runners yet" action={canRun && <Button onClick={() => setAdding(true)}>Add a runner</Button>}>
           Tasks wait in the queue until someone starts a runner for this project.
         </EmptyState>
       ) : (

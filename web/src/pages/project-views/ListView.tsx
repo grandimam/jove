@@ -16,7 +16,7 @@ import { useProject } from "@/pages/project"
 const ORDER: TaskStatus[] = ["running", "review", "failed", "queued", "done", "canceled"]
 
 export function ListView() {
-  const { tasks, newTask } = useProject()
+  const { tasks, newTask, canAdd } = useProject()
   const groups = useMemo(() => byStatus(tasks.data ?? []), [tasks.data])
 
   if (tasks.isPending) {
@@ -32,7 +32,7 @@ export function ListView() {
   if (tasks.data.length === 0) {
     return (
       <div className="p-6">
-        <EmptyState icon={ListTodo} title="No tasks yet" action={<Button onClick={newTask}>Create the first task</Button>} />
+        <EmptyState icon={ListTodo} title="No tasks yet" action={canAdd && <Button onClick={newTask}>Create the first task</Button>} />
       </div>
     )
   }

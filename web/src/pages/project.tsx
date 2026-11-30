@@ -10,6 +10,8 @@ export interface ProjectContext {
   tasks: UseQueryResult<Task[], Error>
   runners: UseQueryResult<Runner[], Error>
   newTask: () => void
+  canAdd: boolean // may add, cancel and retry tasks
+  canRun: boolean // may start a runner for this project
 }
 
 export function useProject() {

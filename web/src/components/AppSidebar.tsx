@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronDown, ChevronsUpDown, Cpu, Hash, Home, LayoutGrid, LogOut, Monitor, Moon, Plus, Sun } from "lucide-react"
+import { ChevronDown, ChevronsUpDown, Compass, Cpu, Hash, Home, LayoutGrid, LogOut, Monitor, Moon, Plus, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
@@ -70,6 +70,13 @@ export function AppSidebar() {
               <SidebarMenuButton asChild isActive={pathname === "/"} tooltip="Home">
                 <Link to="/">
                   <Home /> <span>Home</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild isActive={pathname === "/explore"} tooltip="Explore">
+                <Link to="/explore">
+                  <Compass /> <span>Explore</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>

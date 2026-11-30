@@ -35,9 +35,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   const s = status.data
   if (s.dev || s.signed_in) return <>{children}</>
-  if (s.landing && pathname === "/") return <LandingPage />
-  if (!s.configured) return <SetupPage />
-  return <SignInPage />
+  if (pathname === "/" && s.landing) return <LandingPage />
+  if (pathname === "/" || pathname === "/setup" || pathname.startsWith("/activate")) {
+    return s.configured ? <SignInPage /> : <SetupPage />
+  }
+  // Signed-out visitors may browse public groups, people and Explore; the
+  // pages themselves show "not found" for anything private.
+  return <>{children}</>
 }
 
 function Shell({ children }: { children: ReactNode }) {
