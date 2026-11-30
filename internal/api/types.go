@@ -187,6 +187,27 @@ type Task struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	Runner    string    `json:"runner,omitempty"` // "user/runner" while running
 	Attempts  int       `json:"attempts"`
+	// PR is the pull request jove opened for the task's latest successful
+	// attempt, once the project has a repository.
+	PR *PullRequest `json:"pr,omitempty"`
+}
+
+// Pull request states.
+const (
+	PROpening = "opening" // jove is creating the branch and the pull request
+	PROpen    = "open"
+	PRMerged  = "merged" // the task is done
+	PRClosed  = "closed" // closed without merging; the task failed and can be retried
+	PRFailed  = "failed" // jove couldn't open it; Error says why
+)
+
+// PullRequest is the pull request jove opened on GitHub for a task.
+type PullRequest struct {
+	Number int    `json:"number,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	State  string `json:"state"`
+	Error  string `json:"error,omitempty"`
 }
 
 // Ref returns "owner/name#number".
@@ -208,6 +229,7 @@ type Attempt struct {
 	Summary   string     `json:"summary,omitempty"`
 	PRURL     string     `json:"pr_url,omitempty"`
 	Error     string     `json:"error,omitempty"`
+	Diff      string     `json:"diff,omitempty"` // the changes the agent made, as a unified diff
 }
 
 type TaskDetail struct {
@@ -316,15 +338,53 @@ type Claim struct {
 	LeaseExpiresAt   time.Time `json:"lease_expires_at"`
 	LeaseMS          int64     `json:"lease_ms"`
 	HeartbeatEveryMS int64     `json:"heartbeat_every_ms"`
+	// Repo is set when the task's project has a repository: what the runner
+	// needs to clone it. Runners only ever get read access.
+	Repo *RepoAccess `json:"repo,omitempty"`
 }
+
+// RepoAccess lets a runner clone one repository: a token that can only read
+// that repository's contents, good for about an hour.
+type RepoAccess struct {
+	FullName      string    `json:"full_name"` // owner/name
+	CloneURL      string    `json:"clone_url"` // https://github.com/owner/name.git
+	DefaultBranch string    `json:"default_branch"`
+	Token         string    `json:"token"` // contents: read, this repository only
+	ExpiresAt     time.Time `json:"expires_at"`
+}
+
+// Changes is the work an agent did, as the runner found it in its clone:
+// every file added, changed or deleted relative to BaseSHA. jove turns it
+// into a commit and a pull request; runners never push.
+type Changes struct {
+	BaseSHA string       `json:"base_sha"` // the commit the runner cloned
+	Files   []FileChange `json:"files"`
+	Diff    string       `json:"diff"` // unified diff of the same changes, for review in jove
+}
+
+// FileChange is one file in Changes.
+type FileChange struct {
+	Path    string `json:"path"`              // slash-separated, relative to the repository root
+	Mode    string `json:"mode,omitempty"`    // "100644" or "100755"; empty when Deleted
+	Content string `json:"content,omitempty"` // the whole new file, base64
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
+// Limits on what a runner may send back.
+const (
+	MaxChangedFiles  = 1000
+	MaxChangesBytes  = 20 << 20 // decoded file contents, all files together
+	MaxCompleteBytes = 32 << 20 // the whole complete request, base64 and diff included
+)
 
 type Lease struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type CompleteRequest struct {
-	Summary string `json:"summary,omitempty"`
-	PRURL   string `json:"pr_url,omitempty"` // sends the task to review
+	Summary string   `json:"summary,omitempty"`
+	PRURL   string   `json:"pr_url,omitempty"` // sends the task to review
+	Changes *Changes `json:"changes,omitempty"` // jove opens a pull request with them; sends the task to review
 }
 
 type FailRequest struct {
