@@ -1,10 +1,11 @@
 import { LogIn, Plus, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { useEffect, useState } from "react"
-import { Link, NavLink, Navigate, Outlet, useParams, useSearchParams } from "react-router"
+import { Link, Navigate, Outlet, useParams, useSearchParams } from "react-router"
 import { Kbd } from "@/components/Kbd"
 import { NewTaskDialog } from "@/components/NewTaskDialog"
 import { Crumb, PageHeader } from "@/components/PageHeader"
+import { TabBar } from "@/components/TabBar"
 import { TaskSheet } from "@/components/TaskSheet"
 import { Button } from "@/components/ui/button"
 import { APIError } from "@/lib/api"
@@ -118,23 +119,7 @@ export function ProjectLayout() {
         <Crumb>{project}</Crumb>
       </PageHeader>
 
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
-        {TABS.map((t) => (
-          <NavLink
-            key={t.label}
-            to={t.to}
-            end={t.end}
-            className={({ isActive }) =>
-              cn(
-                "rounded-md px-2.5 py-1 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-                isActive && "bg-accent font-medium text-foreground",
-              )
-            }
-          >
-            {t.label}
-          </NavLink>
-        ))}
-      </div>
+      <TabBar tabs={TABS} />
 
       <div className="flex min-h-0 flex-1 flex-col">
         <Outlet context={ctx} />

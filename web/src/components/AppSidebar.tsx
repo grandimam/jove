@@ -74,7 +74,7 @@ export function AppSidebar() {
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>
-              <SidebarMenuButton asChild isActive={pathname === "/explore"} tooltip="Explore">
+              <SidebarMenuButton asChild isActive={pathname.startsWith("/explore")} tooltip="Explore">
                 <Link to="/explore">
                   <Compass /> <span>Explore</span>
                 </Link>

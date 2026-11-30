@@ -1,8 +1,7 @@
-import { ChevronRight, Cpu, FolderGit2, Globe, Lock, Users } from "lucide-react"
+import { Cpu, FolderGit2, Users } from "lucide-react"
 import { useState, type ReactNode } from "react"
-import { Link } from "react-router"
 import { AddRunnerDialog } from "@/components/AddRunnerDialog"
-import { GroupMark } from "@/components/icons"
+import { GroupTile } from "@/components/GroupTile"
 import { NewGroupDialog } from "@/components/NewGroupDialog"
 import { NewProjectDialog } from "@/components/NewProjectDialog"
 import { Crumb, PageHeader } from "@/components/PageHeader"
@@ -90,37 +89,17 @@ function GroupCard({ group }: { group: Group }) {
   const insights = useInsights(group.handle, undefined, 7)
   const t = insights.data?.totals
   return (
-    <Link to={`/${group.handle}`} className="group/card rounded-lg border bg-card p-4 transition-colors hover:border-foreground/15">
-      <div className="flex items-center gap-2.5">
-        <GroupMark handle={group.handle} className="size-7 rounded-md text-xs" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[13px] font-medium">
-            <span className="truncate">{group.display_name || group.handle}</span>
-            {group.visibility === "public" ? (
-              <Globe className="size-3 shrink-0 text-muted-foreground" />
-            ) : (
-              <Lock className="size-3 shrink-0 text-muted-foreground" />
-            )}
-          </div>
-          <div className="text-xs text-muted-foreground capitalize">{group.role}</div>
-        </div>
-        <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover/card:translate-x-0.5" />
-      </div>
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        <Stat label="Completed" value={t?.completed} />
-        <Stat label="Open" value={t?.open_now} />
-        <Stat label="Runners" value={t ? `${t.runners_online}/${t.runners}` : undefined} />
-      </div>
-    </Link>
-  )
-}
-
-function Stat({ label, value }: { label: string; value?: ReactNode }) {
-  return (
-    <div>
-      <div className="text-lg font-semibold tabular-nums">{value ?? <Skeleton className="h-6 w-8" />}</div>
-      <div className="text-xs text-muted-foreground">{label}</div>
-    </div>
+    <GroupTile
+      handle={group.handle}
+      name={group.display_name}
+      visibility={group.visibility}
+      subtitle={group.role[0].toUpperCase() + group.role.slice(1)}
+      stats={[
+        { label: "Completed", value: t?.completed },
+        { label: "Open", value: t?.open_now },
+        { label: "Runners online", value: t ? `${t.runners_online}/${t.runners}` : undefined, live: (t?.runners_online ?? 0) > 0 },
+      ]}
+    />
   )
 }
 
