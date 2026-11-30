@@ -98,6 +98,7 @@ const (
 	RoleMember      = "member"
 	RoleContributor = "contributor" // runs tasks, can't add them
 	RoleRequester   = "requester"   // adds tasks, doesn't run them
+	RoleViewer      = "viewer"      // not a member: can see a public group, read-only
 )
 
 // Me is the person making the request.
@@ -115,6 +116,9 @@ type Group struct {
 	JoinPolicy   string    `json:"join_policy"`
 	Role         string    `json:"role"`          // the caller's role in the group
 	PrimaryOwner string    `json:"primary_owner"` // who created it, unless they handed it on
+	Description  string    `json:"description,omitempty"`
+	Members      int       `json:"members"`
+	Projects     int       `json:"projects"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -292,6 +296,39 @@ type ReleaseRequest struct {
 type CreateGroupRequest struct {
 	Handle      string `json:"handle"`
 	DisplayName string `json:"display_name,omitempty"`
+}
+
+// UpdateGroupRequest changes what's set; nil fields stay as they are.
+type UpdateGroupRequest struct {
+	DisplayName *string `json:"display_name,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Visibility  *string `json:"visibility,omitempty"` // "public" or "private"
+}
+
+// GroupCard is a public group as Explore lists it.
+type GroupCard struct {
+	Handle        string    `json:"handle"`
+	DisplayName   string    `json:"display_name,omitempty"`
+	Description   string    `json:"description,omitempty"`
+	Members       int       `json:"members"`
+	Projects      int       `json:"projects"`
+	OpenTasks     int       `json:"open_tasks"`
+	Completed30d  int       `json:"completed_30d"`
+	RunnersOnline int       `json:"runners_online"`
+	Role          string    `json:"role,omitempty"` // the caller's role, if they're a member
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// Person is someone as Explore and their profile show them. Only people in
+// at least one public group appear.
+type Person struct {
+	Handle      string    `json:"handle"`
+	DisplayName string    `json:"display_name,omitempty"`
+	AvatarURL   string    `json:"avatar_url,omitempty"`
+	GitHubLogin string    `json:"github_login,omitempty"`
+	Groups      []string  `json:"groups"`    // public groups they belong to
+	Completed   int       `json:"completed"` // tasks their runners finished in public groups
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type CreateProjectRequest struct {

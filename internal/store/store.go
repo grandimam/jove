@@ -224,7 +224,10 @@ func (s *Store) ListGroups(ctx context.Context, actor User) ([]api.Group, error)
 
 func (s *Store) queryGroups(ctx context.Context, actor User, filter string, args ...any) ([]api.Group, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT o.handle, o.display_name, g.visibility, g.join_policy, m.role, COALESCE(po.handle, ''), o.created_at
+		SELECT o.handle, o.display_name, g.visibility, g.join_policy, m.role, COALESCE(po.handle, ''), o.created_at,
+		       g.description,
+		       (SELECT COUNT(*) FROM memberships x WHERE x.group_id = o.id),
+		       (SELECT COUNT(*) FROM projects p WHERE p.owner_id = o.id)
 		FROM memberships m
 		JOIN groups g ON g.owner_id = m.group_id
 		JOIN owners o ON o.id = m.group_id
@@ -239,7 +242,8 @@ func (s *Store) queryGroups(ctx context.Context, actor User, filter string, args
 	for rows.Next() {
 		var g api.Group
 		var created int64
-		if err := rows.Scan(&g.Handle, &g.DisplayName, &g.Visibility, &g.JoinPolicy, &g.Role, &g.PrimaryOwner, &created); err != nil {
+		if err := rows.Scan(&g.Handle, &g.DisplayName, &g.Visibility, &g.JoinPolicy, &g.Role, &g.PrimaryOwner, &created,
+			&g.Description, &g.Members, &g.Projects); err != nil {
 			return nil, err
 		}
 		g.CreatedAt = msTime(created)
@@ -300,12 +304,16 @@ func (s *Store) ListProjects(ctx context.Context, actor User, owner string) ([]a
 		WHERE (p.owner_id = ? OR p.owner_id IN (SELECT group_id FROM memberships WHERE user_id = ?))`
 	args := []any{actor.ID, actor.ID}
 	if owner != "" {
+		// roleIn decides visibility, including public groups the actor hasn't joined.
 		ownerID, _, err := roleIn(ctx, s.db, actor, owner)
 		if err != nil {
 			return nil, err
 		}
-		query += ` AND p.owner_id = ?`
-		args = append(args, ownerID)
+		query = `
+			SELECT o.handle, p.name, p.repo_url, p.created_at
+			FROM projects p JOIN owners o ON o.id = p.owner_id
+			WHERE p.owner_id = ?`
+		args = []any{ownerID}
 	}
 	rows, err := s.db.QueryContext(ctx, query+` ORDER BY o.handle, p.name`, args...)
 	if err != nil {
@@ -537,24 +545,28 @@ type querier interface {
 }
 
 // roleIn resolves an owner handle and returns the actor's role there: owner of
-// their own namespace, or their membership role in a group. Namespaces the
-// actor can't see report ErrNotFound, so private groups don't leak.
+// their own namespace, their membership role in a group, or viewer for a
+// public group they haven't joined (the actor may be anonymous). Namespaces
+// the actor can't see report ErrNotFound, so private groups don't leak.
 func roleIn(ctx context.Context, q querier, actor User, handle string) (ownerID int64, role string, err error) {
 	var kind string
-	var member sql.NullString
+	var member, visibility sql.NullString
 	err = q.QueryRowContext(ctx, `
-		SELECT o.id, o.kind, m.role
+		SELECT o.id, o.kind, m.role, g.visibility
 		FROM owners o
 		LEFT JOIN memberships m ON m.group_id = o.id AND m.user_id = ?
-		WHERE o.handle = ?`, actor.ID, handle).Scan(&ownerID, &kind, &member)
+		LEFT JOIN groups g ON g.owner_id = o.id
+		WHERE o.handle = ?`, actor.ID, handle).Scan(&ownerID, &kind, &member, &visibility)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return 0, "", err
-	case kind == "user" && ownerID == actor.ID:
+	case kind == "user" && actor.ID != 0 && ownerID == actor.ID:
 		return ownerID, api.RoleOwner, nil
 	case kind == "group" && member.Valid:
 		return ownerID, member.String, nil
+	case kind == "group" && visibility.String == "public":
+		return ownerID, api.RoleViewer, nil
 	}
 	return 0, "", errorf(ErrNotFound, "no user or group named %q", handle)
 }
@@ -582,8 +594,13 @@ func canManageProjects(role string) bool {
 	return role == api.RoleOwner || role == api.RoleMaintainer
 }
 
+// Contributors bring capacity but don't add work, and viewers only look.
 func canAddTasks(role string) bool {
-	return role != api.RoleContributor
+	switch role {
+	case api.RoleOwner, api.RoleMaintainer, api.RoleMember, api.RoleRequester:
+		return true
+	}
+	return false
 }
 
 // taskQuery selects the columns scanTask reads. Specs can be large, so

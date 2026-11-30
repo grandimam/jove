@@ -290,8 +290,13 @@ func (s *Store) runnerProjects(ctx context.Context, runnerID int64) ([]string, e
 	return projects, rows.Err()
 }
 
+// Requesters ask for work without running it; viewers must join first.
 func canRunTasks(role string) bool {
-	return role != api.RoleRequester
+	switch role {
+	case api.RoleOwner, api.RoleMaintainer, api.RoleMember, api.RoleContributor:
+		return true
+	}
+	return false
 }
 
 func newToken() (token string, hash []byte, err error) {
