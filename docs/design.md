@@ -1,0 +1,130 @@
+# jove design
+
+This is the target design. The roadmap in the README tracks what is built so far.
+
+## The one rule: pool the work, never the credentials
+
+A group's members each bring their own agent and their own subscription.
+A subscription only ever serves its owner, running tasks from projects that
+owner has joined and chosen to serve. jove never stores, proxies or shares
+anyone's model credentials.
+
+This is a hard constraint, not a preference. Consumer AI subscriptions forbid
+account sharing, and Anthropic explicitly forbids using Claude Free/Pro/Max
+OAuth tokens outside Claude Code and Claude.ai. A design that pools logins
+would get members' accounts banned and would make the server a store of
+everyone's account tokens.
+
+For the same reason, jove has no credits or trading of capacity between
+strangers. "I'm a member of this project and my agent works on it" is
+contributing; "I earn credits by running strangers' tasks on my subscription"
+is reselling access to an account.
+
+Pay-as-you-go API keys are different: they are meant for programmatic use.
+A later optional "project budget" lane may let members contribute API keys
+with hard spending caps.
+
+## Vocabulary
+
+| Word | Meaning |
+|---|---|
+| **user** | A person, identified by a handle (`aisha`). |
+| **group** | People working together (`weekend-hackers`). Has members with roles. |
+| **project** | A repo and its task board, owned by a group or a user (`weekend-hackers/recipe-app`). |
+| **task** | A unit of work with a spec, numbered per project (`recipe-app#42`). |
+| **runner** | The `jove runner` process on a member's machine that claims and runs tasks. |
+
+Users and groups share one namespace of handles, so `jove.run/<handle>`
+always resolves to exactly one thing.
+
+## Runners find the server, not the other way round
+
+Members' machines sit behind NAT and firewalls, change IP addresses and go to
+sleep. So the server never connects to a runner. Each runner connects out
+over HTTPS and long-polls:
+
+```
+ runner                                server
+   │── GET /next-task?wait=30s ─────────▶│  held open…
+   │◀── 204 nothing yet ─────────────────│  (after 30s)
+   │── GET /next-task?wait=30s ─────────▶│
+   │◀── 200 task #2, lease 30 min ───────│  (as soon as one fits)
+   │── POST /tasks/2/heartbeat ─────────▶│  extends the lease
+   │── POST /tasks/2/done (PR #13) ─────▶│
+```
+
+- Each poll doubles as a check-in: "alive, idle, 40% headroom".
+- The server picks the task for the runner, so two runners never claim the
+  same task. Claiming is one conditional update (`WHERE status = 'queued'`).
+- A runner that stops heartbeating loses its lease and the task is requeued.
+- A task canceled while running is reported to the runner on its next
+  heartbeat.
+
+Long-polling over plain HTTP works through corporate proxies and is easy to
+debug with `curl`. WebSockets can come later if the server needs to push to
+a runner in the middle of a task.
+
+Details that matter:
+
+- **Runner identity.** `jove runner start` registers the runner by name
+  (`aisha/macbook`) and gets its own token; the server stores only a hash.
+  Starting a runner with the same name again replaces the token, shutting
+  out the old process, and requeues whatever it held.
+- **Leases.** A claim lasts one lease (60s by default); heartbeats every
+  third of a lease renew it. A task whose lease runs out three times fails.
+- **Failure doesn't retry by itself.** If an agent fails a task, the task
+  fails rather than moving to another member's runner: a task one agent
+  failed will often fail again, and people's quota is theirs to spend. A
+  person can `jove task retry` it.
+- **Presence.** A runner is online while it has a poll open, or within two
+  heartbeat intervals of its last heartbeat. A crashed runner drops off the
+  board within seconds rather than minutes.
+
+## Trust, from the outside in
+
+1. **Groups are walls.** Every query is scoped to the caller's groups. A
+   non-member gets "not found" for a private group's projects, so private
+   groups don't leak.
+2. **Roles.**
+
+   | | add tasks | run tasks | create projects | cancel others' tasks |
+   |---|---|---|---|---|
+   | owner | ✓ | ✓ | ✓ | ✓ |
+   | maintainer | ✓ | ✓ | ✓ | ✓ |
+   | member | ✓ | ✓ | | |
+   | contributor | | ✓ | | |
+   | requester | ✓ | | | |
+
+3. **Runner consent.** Each person decides which projects their runner serves
+   and whose tasks it accepts: anyone, maintainers only, or "ask me first".
+4. **Sandbox.** A task is someone else's instructions driving an agent with a
+   shell. Each task runs in a throwaway container that can see only a fresh
+   clone of the repo, with an outbound network allowlist (the model API and
+   the git host). The sandbox ships before real agents run other people's
+   tasks.
+
+## Fairness
+
+- Round-robin by submitter within a project, so one person queueing 50
+  tasks doesn't starve everyone else.
+- Per-member daily caps set by the group.
+- A runner runs its owner's own tasks first.
+- Contribution is recognized, not paid.
+
+## The access token (temporary)
+
+Until GitHub sign-in exists, every request acts as one dev user. A public
+server is therefore locked with one shared access token
+(`Jove-Access-Token` header; `--access-token` / `JOVE_ACCESS_TOKEN` in the
+CLI; a prompt in the web board). It keeps strangers out; it does not tell
+members apart. Sign-in replaces it.
+
+## Storage
+
+SQLite (pure-Go driver, single connection, WAL) until there's real hosted
+traffic, then Postgres. With several API servers, `SELECT … FOR UPDATE SKIP
+LOCKED` handles claiming and `LISTEN/NOTIFY` wakes long-polls parked on other
+servers.
+
+Timestamps are unix milliseconds. Every change writes a row to `events`,
+which feeds task history now and an audit log later.
