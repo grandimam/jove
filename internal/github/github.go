@@ -5,10 +5,17 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -258,4 +265,137 @@ func (c *Client) api(ctx context.Context, method, path, token string, in, out an
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// AppJWT is the App's own credential: a short-lived JWT signed with its
+// private key, used to ask for installation tokens.
+func AppJWT(app App, now time.Time) (string, error) {
+	block, _ := pem.Decode([]byte(app.PEM))
+	if block == nil {
+		return "", errors.New("github: the App's private key isn't PEM")
+	}
+	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	if err != nil {
+		k8, err8 := x509.ParsePKCS8PrivateKey(block.Bytes)
+		rsaKey, ok := k8.(*rsa.PrivateKey)
+		if err8 != nil || !ok {
+			return "", fmt.Errorf("github: reading the App's private key: %w", err)
+		}
+		key = rsaKey
+	}
+	issuer := any(app.ID)
+	if app.ClientID != "" {
+		issuer = app.ClientID // GitHub's recommended issuer
+	}
+	enc := base64.RawURLEncoding
+	header := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	claims, err := json.Marshal(map[string]any{
+		"iat": now.Add(-time.Minute).Unix(), // allow for clock drift
+		"exp": now.Add(9 * time.Minute).Unix(),
+		"iss": issuer,
+	})
+	if err != nil {
+		return "", err
+	}
+	signing := header + "." + enc.EncodeToString(claims)
+	sum := sha256.Sum256([]byte(signing))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	if err != nil {
+		return "", err
+	}
+	return signing + "." + enc.EncodeToString(sig), nil
+}
+
+// Installation is where the App is installed: a user or an organization.
+type Installation struct {
+	ID      int64 `json:"id"`
+	Account struct {
+		Login string `json:"login"`
+		ID    int64  `json:"id"`
+		Type  string `json:"type"` // "User" or "Organization"
+	} `json:"account"`
+	RepositorySelection string     `json:"repository_selection"` // "all" or "selected"
+	SuspendedAt         *time.Time `json:"suspended_at"`
+}
+
+// Installation fetches one installation, as the App.
+func (c *Client) Installation(ctx context.Context, appJWT string, id int64) (Installation, error) {
+	var in Installation
+	return in, c.api(ctx, http.MethodGet, fmt.Sprintf("/app/installations/%d", id), appJWT, nil, &in)
+}
+
+// InstallationToken mints a one-hour token for an installation, as the App.
+func (c *Client) InstallationToken(ctx context.Context, appJWT string, id int64) (string, time.Time, error) {
+	var resp struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	err := c.api(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), appJWT, nil, &resp)
+	return resp.Token, resp.ExpiresAt, err
+}
+
+// UserInstallations lists the App's installations the person can manage,
+// using their own user token.
+func (c *Client) UserInstallations(ctx context.Context, userToken string) ([]Installation, error) {
+	var resp struct {
+		Installations []Installation `json:"installations"`
+	}
+	return resp.Installations, c.api(ctx, http.MethodGet, "/user/installations?per_page=100", userToken, nil, &resp)
+}
+
+// Repo is a repository as jove uses it.
+type Repo struct {
+	ID            int64  `json:"id"`
+	FullName      string `json:"full_name"`
+	Private       bool   `json:"private"`
+	HTMLURL       string `json:"html_url"`
+	DefaultBranch string `json:"default_branch"`
+	Description   string `json:"description"`
+}
+
+// InstallationRepos lists what an installation can reach, with its token.
+func (c *Client) InstallationRepos(ctx context.Context, installationToken string) ([]Repo, error) {
+	var all []Repo
+	for page := 1; page <= 10; page++ {
+		var resp struct {
+			Total        int    `json:"total_count"`
+			Repositories []Repo `json:"repositories"`
+		}
+		if err := c.api(ctx, http.MethodGet, fmt.Sprintf("/installation/repositories?per_page=100&page=%d", page), installationToken, nil, &resp); err != nil {
+			return nil, err
+		}
+		all = append(all, resp.Repositories...)
+		if len(all) >= resp.Total || len(resp.Repositories) == 0 {
+			break
+		}
+	}
+	return all, nil
+}
+
+// GetRepo fetches a repository with the given token.
+func (c *Client) GetRepo(ctx context.Context, token, fullName string) (Repo, error) {
+	var r Repo
+	return r, c.api(ctx, http.MethodGet, "/repos/"+fullName, token, nil, &r)
+}
+
+// NewRepo is a repository to create.
+type NewRepo struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Private     bool   `json:"private"`
+	AutoInit    bool   `json:"auto_init"` // start with a README so there's a default branch
+}
+
+// CreateOrgRepo creates a repository in an organization (installation token
+// with administration: write).
+func (c *Client) CreateOrgRepo(ctx context.Context, token, org string, r NewRepo) (Repo, error) {
+	var out Repo
+	return out, c.api(ctx, http.MethodPost, "/orgs/"+url.PathEscape(org)+"/repos", token, r, &out)
+}
+
+// CreateUserRepo creates a repository under the signed-in person's own
+// account (their user token).
+func (c *Client) CreateUserRepo(ctx context.Context, userToken string, r NewRepo) (Repo, error) {
+	var out Repo
+	return out, c.api(ctx, http.MethodPost, "/user/repos", userToken, r, &out)
 }
