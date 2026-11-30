@@ -117,6 +117,19 @@ export interface Task {
   updated_at: string
   runner?: string
   attempts: number
+  pr?: PullRequest // the pull request jove opened for the latest successful attempt
+}
+
+// PRState: "closed" means closed without merging (the task failed and can be
+// retried); "failed" means jove couldn't open it, and error says why.
+export type PRState = "opening" | "open" | "merged" | "closed" | "failed"
+
+export interface PullRequest {
+  number?: number
+  url?: string
+  branch?: string
+  state: PRState
+  error?: string
 }
 
 export interface Attempt {
@@ -128,6 +141,7 @@ export interface Attempt {
   summary?: string
   pr_url?: string
   error?: string
+  diff?: string // the changes the agent made, as a unified diff (task detail only)
 }
 
 export interface TaskEvent {
