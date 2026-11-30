@@ -146,3 +146,25 @@
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--border); padding: 0.25em 0.6em; }
 .markdown input[type="checkbox"] { margin-right: 0.4em; }
+
+/* Landing page motion. Everything here is decoration: with reduced motion,
+   content shows in its final state and nothing moves. */
+@keyframes jove-spin { to { transform: rotate(360deg); } }
+@keyframes jove-flow { to { stroke-dashoffset: -28; } }
+@keyframes jove-caret { 50% { opacity: 0; } }
+.reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 0.8s cubic-bezier(0.2, 0.7, 0.2, 1), transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: var(--delay, 0ms);
+}
+.reveal[data-visible="true"] { opacity: 1; transform: none; }
+.tilt { transform: perspective(1600px) rotateX(14deg) scale(0.96); transform-origin: 50% 0; transition: transform 1.2s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.tilt[data-visible="true"] { transform: none; }
+.spin-slow { animation: jove-spin 60s linear infinite; }
+.flow { stroke-dasharray: 4 10; animation: jove-flow 1.4s linear infinite; }
+.caret { animation: jove-caret 1s steps(1) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .reveal, .tilt { opacity: 1; transform: none; transition: none; }
+  .spin-slow, .flow, .caret { animation: none; }
+}
