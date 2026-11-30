@@ -1,0 +1,70 @@
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { ThemeProvider } from "next-themes"
+import { createBrowserRouter, RouterProvider } from "react-router"
+import { AppShell } from "@/components/AppShell"
+import { Toaster } from "@/components/ui/sonner"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { APIError, isAccessDenied } from "@/lib/api"
+import { keys } from "@/lib/queries"
+import { HomePage } from "@/pages/HomePage"
+import { NotFoundPage } from "@/pages/NotFoundPage"
+import { OwnerPage } from "@/pages/OwnerPage"
+import { BoardView } from "@/pages/project-views/BoardView"
+import { InsightsTab } from "@/pages/project-views/InsightsTab"
+import { ListView } from "@/pages/project-views/ListView"
+import { RunnersView } from "@/pages/project-views/RunnersView"
+import { SettingsView } from "@/pages/project-views/SettingsView"
+import { LegacyTaskRedirect, ProjectLayout } from "@/pages/ProjectLayout"
+
+const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // A token that stops working mid-session sends everyone back to the gate.
+    onError: (err, query) => {
+      if (isAccessDenied(err) && query.queryKey[0] !== keys.me[0]) {
+        queryClient.invalidateQueries({ queryKey: keys.me })
+      }
+    },
+  }),
+  defaultOptions: {
+    queries: {
+      // Client errors (404, 403, ...) won't fix themselves; network blips might.
+      retry: (count, err) => !(err instanceof APIError && err.status >= 400 && err.status < 500) && count < 2,
+    },
+  },
+})
+
+const router = createBrowserRouter([
+  {
+    element: <AppShell />,
+    children: [
+      { path: "/", element: <HomePage /> },
+      { path: "/:owner", element: <OwnerPage /> },
+      {
+        path: "/:owner/:project",
+        element: <ProjectLayout />,
+        children: [
+          { index: true, element: <BoardView /> },
+          { path: "list", element: <ListView /> },
+          { path: "runners", element: <RunnersView /> },
+          { path: "insights", element: <InsightsTab /> },
+          { path: "settings", element: <SettingsView /> },
+          { path: ":number", element: <LegacyTaskRedirect /> },
+        ],
+      },
+      { path: "*", element: <NotFoundPage /> },
+    ],
+  },
+])
+
+export function App() {
+  return (
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider delayDuration={300}>
+          <RouterProvider router={router} />
+          <Toaster position="bottom-right" />
+        </TooltipProvider>
+      </QueryClientProvider>
+    </ThemeProvider>
+  )
+}

@@ -1,0 +1,148 @@
+// Mirrors internal/api/types.go.
+
+export type TaskStatus = "queued" | "running" | "review" | "done" | "failed" | "canceled"
+export type Priority = "low" | "normal" | "high"
+export type Outcome = "running" | "succeeded" | "failed" | "expired" | "released" | "canceled"
+export type Role = "owner" | "maintainer" | "member" | "contributor" | "requester"
+
+export interface Me {
+  handle: string
+}
+
+export interface Group {
+  handle: string
+  display_name?: string
+  visibility: "private" | "public"
+  join_policy: "invite" | "request" | "open"
+  role: Role
+  created_at: string
+}
+
+export interface Project {
+  owner: string
+  name: string
+  repo_url?: string
+  created_at: string
+}
+
+export interface Task {
+  project: string
+  number: number
+  title: string
+  spec?: string
+  tags: string[]
+  priority: Priority
+  status: TaskStatus
+  created_by: string
+  created_at: string
+  updated_at: string
+  runner?: string
+  attempts: number
+}
+
+export interface Attempt {
+  number: number
+  runner: string
+  outcome: Outcome
+  started_at: string
+  ended_at?: string
+  summary?: string
+  pr_url?: string
+  error?: string
+}
+
+export interface TaskEvent {
+  at: string
+  actor: string
+  runner?: string
+  kind: string
+}
+
+export interface TaskDetail extends Task {
+  attempt_log: Attempt[]
+  history: TaskEvent[]
+}
+
+export interface Runner {
+  name: string
+  agent: string
+  projects?: string[]
+  online: boolean
+  last_seen_at?: string
+  current?: string
+  created_at: string
+}
+
+export interface InsightTotals {
+  created: number
+  claimed: number
+  completed: number
+  failed: number
+  expired: number
+  released: number
+  open_now: number
+  runners: number
+  runners_online: number
+  agent_time_ms: number
+  avg_completion_ms: number
+  avg_wait_ms: number
+}
+
+export interface PersonStats {
+  handle: string
+  runners: number
+  claimed: number
+  completed: number
+  failed: number
+  expired: number
+  released: number
+  agent_time_ms: number
+  requested: number
+}
+
+export interface RunnerStats {
+  name: string
+  agent: string
+  online: boolean
+  last_seen_at?: string
+  claimed: number
+  completed: number
+  failed: number
+  expired: number
+  released: number
+  running: number
+  agent_time_ms: number
+}
+
+export interface ProjectStats {
+  project: string
+  created: number
+  completed: number
+  failed: number
+  open: number
+}
+
+export interface DayStats {
+  day: string
+  created: number
+  completed: number
+  failed: number
+}
+
+export interface Insights {
+  from: string
+  to: string
+  days: number
+  totals: InsightTotals
+  people: PersonStats[]
+  runners: RunnerStats[]
+  projects: ProjectStats[]
+  daily: DayStats[]
+}
+
+export interface CreateTaskRequest {
+  title: string
+  spec?: string
+  tags?: string[]
+  priority?: Priority
+}
