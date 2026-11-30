@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ArrowRight, Check, Loader2 } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { useLocation } from "react-router"
+import { LandingPage } from "@/pages/LandingPage"
 import { Logo } from "@/components/Logo"
 import { ErrorState } from "@/components/states"
 import { Button } from "@/components/ui/button"
@@ -11,10 +12,13 @@ import { api } from "@/lib/api"
 import { keys, useAuthStatus } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 
-// AuthGate shows the app to signed-in people, the sign-in page to everyone
-// else, and the one-time setup page until a GitHub App is connected.
+// AuthGate shows the app to signed-in people. Signed-out visitors get the
+// landing page at / (on jove.run), the one-time setup page until a GitHub App
+// is connected (at /setup, or anywhere on a server without a landing page),
+// and otherwise the sign-in page.
 export function AuthGate({ children }: { children: ReactNode }) {
   const status = useAuthStatus()
+  const { pathname } = useLocation()
   if (status.isPending) {
     return (
       <div className="flex min-h-svh items-center justify-center">
@@ -31,6 +35,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   const s = status.data
   if (s.dev || s.signed_in) return <>{children}</>
+  if (s.landing && pathname === "/") return <LandingPage />
   if (!s.configured) return <SetupPage />
   return <SignInPage />
 }

@@ -16,6 +16,7 @@ export interface AuthStatus {
   configured: boolean
   signed_in: boolean
   dev: boolean
+  landing: boolean
   app_slug?: string
   app_url?: string
   install_url?: string
