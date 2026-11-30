@@ -77,7 +77,11 @@ function SetupPage() {
   const qc = useQueryClient()
   const [code, setCode] = useState("")
   const [verified, setVerified] = useState(false)
-  const [name, setName] = useState(() => `jove-${location.hostname.split(".")[0].replace(/[^a-z0-9-]/gi, "") || "app"}`)
+  // jove.run → "jove-run"; localhost → "jove-localhost". Names are unique across GitHub.
+  const [name, setName] = useState(() => {
+    const host = location.hostname.toLowerCase().replace(/[^a-z0-9.-]/g, "")
+    return (host.includes(".") ? host.replace(/\./g, "-") : `jove-${host || "app"}`).slice(0, 34)
+  })
   const [owner, setOwner] = useState<"me" | "org">("me")
   const [org, setOrg] = useState("")
   const [error, setError] = useState("")
