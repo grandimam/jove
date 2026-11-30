@@ -7,6 +7,23 @@ export type Role = "owner" | "maintainer" | "member" | "contributor" | "requeste
 
 export interface Me {
   handle: string
+  display_name?: string
+  github_login?: string
+  avatar_url?: string
+}
+
+export interface AuthStatus {
+  configured: boolean
+  signed_in: boolean
+  dev: boolean
+  app_slug?: string
+  app_url?: string
+  install_url?: string
+}
+
+export interface SetupManifest {
+  action: string
+  manifest: string
 }
 
 export interface Group {
@@ -15,6 +32,7 @@ export interface Group {
   visibility: "private" | "public"
   join_policy: "invite" | "request" | "open"
   role: Role
+  primary_owner: string
   created_at: string
 }
 

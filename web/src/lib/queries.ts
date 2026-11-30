@@ -7,6 +7,7 @@ import type { CreateTaskRequest } from "./types"
 export const POLL_MS = 2000
 
 export const keys = {
+  auth: ["auth"] as const,
   me: ["me"] as const,
   groups: ["groups"] as const,
   projects: (owner = "") => ["projects", owner] as const,
@@ -17,8 +18,12 @@ export const keys = {
   insights: (owner: string, project: string, days: number) => ["insights", owner, project, days] as const,
 }
 
+export function useAuthStatus() {
+  return useQuery({ queryKey: keys.auth, queryFn: api.authStatus, retry: 1, staleTime: Infinity })
+}
+
 export function useMe() {
-  return useQuery({ queryKey: keys.me, queryFn: api.me, retry: false, staleTime: Infinity })
+  return useQuery({ queryKey: keys.me, queryFn: api.me, retry: false, staleTime: 5 * 60_000 })
 }
 
 export function useGroups() {

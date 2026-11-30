@@ -1,13 +1,15 @@
-import type { CreateTaskRequest, Group, Insights, Me, Project, Runner, Task, TaskDetail } from "./types"
-
-const TOKEN_KEY = "jove.accessToken"
-
-// The shared access token that unlocks a server until sign-in exists.
-export const accessToken = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
-}
+import type {
+  AuthStatus,
+  CreateTaskRequest,
+  Group,
+  Insights,
+  Me,
+  Project,
+  Runner,
+  SetupManifest,
+  Task,
+  TaskDetail,
+} from "./types"
 
 export class APIError extends Error {
   readonly status: number
@@ -19,14 +21,14 @@ export class APIError extends Error {
   }
 }
 
-export function isAccessDenied(err: unknown): boolean {
-  return err instanceof APIError && err.code === "access_denied"
+export function isSignedOut(err: unknown): boolean {
+  return err instanceof APIError && err.code === "signin_required"
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = {}
-  const token = accessToken.get()
-  if (token) headers["Jove-Access-Token"] = token
+  // The session cookie rides along (same origin). The header proves the
+  // request came from this app, not another site (CSRF).
+  const headers: Record<string, string> = { "X-Jove-Client": "web" }
   if (body !== undefined) headers["Content-Type"] = "application/json"
 
   let res: Response
@@ -47,6 +49,14 @@ const enc = encodeURIComponent
 const projectPath = (owner: string, project: string) => `/v1/projects/${enc(owner)}/${enc(project)}`
 
 export const api = {
+  authStatus: () => request<AuthStatus>("GET", "/v1/auth/status"),
+  logout: () => request<void>("POST", "/auth/logout"),
+  setupVerify: (code: string) => request<void>("POST", "/v1/setup/verify", { code }),
+  setupManifest: (name: string, org: string) => request<SetupManifest>("POST", "/v1/setup/manifest", { name, org: org || undefined }),
+  deviceInfo: (code: string) => request<{ client: string }>("GET", `/v1/auth/device/${enc(code)}`),
+  deviceDecide: (code: string, approve: boolean) =>
+    request<void>("POST", `/v1/auth/device/${enc(code)}/${approve ? "approve" : "deny"}`),
+
   me: () => request<Me>("GET", "/v1/me"),
   groups: () => request<Group[]>("GET", "/v1/groups"),
   createGroup: (handle: string, displayName?: string) =>

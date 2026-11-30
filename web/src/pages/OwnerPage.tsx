@@ -35,7 +35,7 @@ export function OwnerPage() {
         <span className="truncate font-medium">{name}</span>
         {group && (
           <span className="ml-2 hidden items-center gap-2 text-xs text-muted-foreground sm:inline-flex">
-            <span className="capitalize">{group.role}</span>
+            <span className="capitalize">{group.primary_owner === me.data?.handle ? "Primary owner" : group.role}</span>
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1 capitalize">
               {group.visibility === "public" ? <Globe className="size-3" /> : <Lock className="size-3" />}

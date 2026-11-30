@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronDown, ChevronsUpDown, Cpu, Hash, Home, KeyRound, LayoutGrid, LogIn, Monitor, Moon, Plus, Sun } from "lucide-react"
+import { ChevronDown, ChevronsUpDown, Cpu, Hash, Home, LayoutGrid, LogOut, Monitor, Moon, Plus, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
@@ -32,8 +32,8 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from "@/components/ui/sidebar"
-import { accessToken } from "@/lib/api"
-import { useGroups, useMe, useMyRunners, useProjects } from "@/lib/queries"
+import { api } from "@/lib/api"
+import { useAuthStatus, useGroups, useMe, useMyRunners, useProjects } from "@/lib/queries"
 import type { Project, Runner } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -257,27 +257,33 @@ function RunnerItem({ runner }: { runner: Runner }) {
 
 function UserMenu() {
   const me = useMe()
+  const status = useAuthStatus()
   const qc = useQueryClient()
   const { setTheme } = useTheme()
   if (!me.data) return null
-  const handle = me.data.handle
+  const { handle, avatar_url: avatar, display_name: name, github_login: login } = me.data
+  const dev = status.data?.dev
   return (
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
-              <Avatar name={handle} className="size-7 text-xs" />
+              {avatar ? (
+                <img src={avatar} alt="" className="size-7 shrink-0 rounded-full" />
+              ) : (
+                <Avatar name={handle} className="size-7 text-xs" />
+              )}
               <div className="grid flex-1 text-left leading-tight">
-                <span className="truncate text-[13px] font-medium">{handle}</span>
-                <span className="truncate text-xs text-muted-foreground">Dev mode</span>
+                <span className="truncate text-[13px] font-medium">{name || handle}</span>
+                <span className="truncate text-xs text-muted-foreground">{dev ? "Dev mode" : handle}</span>
               </div>
               <ChevronsUpDown className="ml-auto size-4" />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="w-(--radix-dropdown-menu-trigger-width) min-w-56">
             <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-              Everyone with the access token is {handle} until GitHub sign-in lands.
+              {dev ? "Local dev mode: everyone is this user." : login ? `Signed in with GitHub as ${login}` : `Signed in as ${handle}`}
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => setTheme("light")}>
@@ -289,19 +295,19 @@ function UserMenu() {
             <DropdownMenuItem onClick={() => setTheme("system")}>
               <Monitor /> System
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem disabled>
-              <LogIn /> Sign in with GitHub (soon)
-            </DropdownMenuItem>
-            {accessToken.get() && (
-              <DropdownMenuItem
-                onClick={() => {
-                  accessToken.clear()
-                  qc.resetQueries()
-                }}
-              >
-                <KeyRound /> Forget access token
-              </DropdownMenuItem>
+            {!dev && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={async () => {
+                    await api.logout()
+                    qc.clear()
+                    location.assign("/")
+                  }}
+                >
+                  <LogOut /> Sign out
+                </DropdownMenuItem>
+              </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>

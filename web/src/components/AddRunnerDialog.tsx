@@ -6,7 +6,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { accessToken } from "@/lib/api"
 
 export function AddRunnerDialog({
   open,
@@ -17,15 +16,10 @@ export function AddRunnerDialog({
   onOpenChange: (open: boolean) => void
   project?: string
 }) {
-  const local = ["localhost", "127.0.0.1"].includes(location.hostname) && location.port === "7070"
-  const env = [
-    local ? "" : `export JOVE_SERVER=${location.origin}`,
-    accessToken.get() ? "export JOVE_ACCESS_TOKEN=<the server's access token>" : "",
-  ].filter(Boolean)
   const steps = [
-    { title: "Get the jove binary", command: "make build   # in the jove repo; puts it in bin/jove" },
-    ...(env.length > 0 ? [{ title: "Point it at this server", command: env.join("\n") }] : []),
-    { title: "Start it", command: `jove runner start -p ${project ?? "<owner>/<project>"}` },
+    { title: "Install jove", command: "curl -fsSL https://jove.run/install.sh | sh" },
+    { title: "Sign in from this machine", command: `jove login --server ${location.origin}` },
+    { title: "Start the runner", command: `jove runner start -p ${project ?? "<owner>/<project>"}` },
   ]
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

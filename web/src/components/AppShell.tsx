@@ -1,17 +1,17 @@
 import { Outlet } from "react-router"
-import { AccessGate } from "@/components/AccessGate"
+import { AuthGate } from "@/components/AuthGate"
 import { AppSidebar } from "@/components/AppSidebar"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 
 export function AppShell() {
   return (
-    <AccessGate>
+    <AuthGate>
       <SidebarProvider>
         <AppSidebar />
         <SidebarInset className="min-w-0">
           <Outlet />
         </SidebarInset>
       </SidebarProvider>
-    </AccessGate>
+    </AuthGate>
   )
 }

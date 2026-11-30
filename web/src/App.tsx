@@ -4,10 +4,11 @@ import { createBrowserRouter, RouterProvider } from "react-router"
 import { AppShell } from "@/components/AppShell"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { APIError, isAccessDenied } from "@/lib/api"
+import { APIError, isSignedOut } from "@/lib/api"
 import { keys } from "@/lib/queries"
 import { HomePage } from "@/pages/HomePage"
 import { NotFoundPage } from "@/pages/NotFoundPage"
+import { ActivatePage } from "@/pages/ActivatePage"
 import { OwnerPage } from "@/pages/OwnerPage"
 import { BoardView } from "@/pages/project-views/BoardView"
 import { InsightsTab } from "@/pages/project-views/InsightsTab"
@@ -18,10 +19,10 @@ import { LegacyTaskRedirect, ProjectLayout } from "@/pages/ProjectLayout"
 
 const queryClient: QueryClient = new QueryClient({
   queryCache: new QueryCache({
-    // A token that stops working mid-session sends everyone back to the gate.
+    // A session that ends mid-visit sends you back to sign in.
     onError: (err, query) => {
-      if (isAccessDenied(err) && query.queryKey[0] !== keys.me[0]) {
-        queryClient.invalidateQueries({ queryKey: keys.me })
+      if (isSignedOut(err) && query.queryKey[0] !== keys.auth[0]) {
+        queryClient.invalidateQueries({ queryKey: keys.auth })
       }
     },
   }),
@@ -38,6 +39,7 @@ const router = createBrowserRouter([
     element: <AppShell />,
     children: [
       { path: "/", element: <HomePage /> },
+      { path: "/activate", element: <ActivatePage /> },
       { path: "/:owner", element: <OwnerPage /> },
       {
         path: "/:owner/:project",
