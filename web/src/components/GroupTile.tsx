@@ -1,7 +1,7 @@
 import { ChevronRight, Globe, Lock } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { GroupMark } from "@/components/icons"
+import { GroupMark, PersonAvatar } from "@/components/icons"
 import { Skeleton } from "@/components/ui/skeleton"
 
 // GroupTile is how a group appears as a card, on Home and in Explore.
@@ -11,6 +11,8 @@ export function GroupTile({
   visibility,
   subtitle,
   description,
+  people,
+  members,
   stats,
 }: {
   handle: string
@@ -18,6 +20,8 @@ export function GroupTile({
   visibility: "public" | "private"
   subtitle?: string
   description?: string
+  people: { handle: string; avatar_url?: string }[]
+  members: number
   stats: { label: string; value?: ReactNode; live?: boolean }[]
 }) {
   return (
@@ -37,9 +41,7 @@ export function GroupTile({
         </div>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover/card:translate-x-0.5" />
       </div>
-      {description !== undefined && (
-        <p className="mt-3 line-clamp-2 min-h-[2.6em] text-[13px] text-muted-foreground">{description || "No description yet."}</p>
-      )}
+      {description && <p className="mt-3 line-clamp-2 text-[13px] text-muted-foreground">{description}</p>}
       <dl className="mt-4 grid gap-2" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
         {stats.map((s) => (
           <div key={s.label} className="min-w-0">
@@ -51,6 +53,18 @@ export function GroupTile({
           </div>
         ))}
       </dl>
+      <div className="mt-4 flex items-center gap-2 border-t pt-3">
+        <div className="flex -space-x-1.5">
+          {people.map((p) => (
+            <PersonAvatar key={p.handle} person={p} className="size-5 text-[9px] ring-2 ring-card" />
+          ))}
+        </div>
+        <span className="truncate text-xs text-muted-foreground">
+          {people.length > 0 && people.slice(0, 2).map((p) => p.handle).join(", ")}
+          {members > Math.min(2, people.length) && ` and ${members - Math.min(2, people.length)} more`}
+          {members === 0 && "No members yet"}
+        </span>
+      </div>
     </Link>
   )
 }

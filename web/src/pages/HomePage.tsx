@@ -94,10 +94,13 @@ function GroupCard({ group }: { group: Group }) {
       name={group.display_name}
       visibility={group.visibility}
       subtitle={group.role[0].toUpperCase() + group.role.slice(1)}
+      description={group.description}
+      people={group.people}
+      members={group.members}
       stats={[
         { label: "Completed", value: t?.completed },
         { label: "Open", value: t?.open_now },
-        { label: "Runners online", value: t ? `${t.runners_online}/${t.runners}` : undefined, live: (t?.runners_online ?? 0) > 0 },
+        { label: "Runners online", value: t?.runners_online, live: (t?.runners_online ?? 0) > 0 },
       ]}
     />
   )

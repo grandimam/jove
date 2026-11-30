@@ -75,6 +75,15 @@ const AVATAR_COLORS = [
 
 // Avatar shows a person's initial in a colour derived from their handle, so
 // "aisha/macbook" and "aisha/desktop" share a colour.
+// PersonAvatar is someone's GitHub picture, or their initial if they have none.
+export function PersonAvatar({ person, className = "size-8" }: { person: { handle: string; avatar_url?: string }; className?: string }) {
+  return person.avatar_url ? (
+    <img src={person.avatar_url} alt="" title={person.handle} className={cn("shrink-0 rounded-full bg-muted", className)} />
+  ) : (
+    <Avatar name={person.handle} className={className} />
+  )
+}
+
 export function Avatar({ name, className }: { name: string; className?: string }) {
   const person = name.split("/")[0]
   let hash = 0

@@ -42,7 +42,6 @@ const router = createBrowserRouter([
       { path: "/", element: <HomePage /> },
       { path: "/activate", element: <ActivatePage /> },
       { path: "/explore", element: <ExplorePage /> },
-      { path: "/explore/people", element: <ExplorePage /> },
       { path: "/:owner", element: <OwnerPage /> },
       {
         path: "/:owner/:project",

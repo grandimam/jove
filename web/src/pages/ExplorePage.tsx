@@ -1,21 +1,17 @@
 import { Compass, Search, Users } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Link, useMatch } from "react-router"
+import { Link } from "react-router"
 import { GroupTile } from "@/components/GroupTile"
-import { Avatar } from "@/components/icons"
+import { PersonAvatar } from "@/components/icons"
 import { Crumb, PageHeader } from "@/components/PageHeader"
 import { EmptyState, ErrorState } from "@/components/states"
-import { TabBar } from "@/components/TabBar"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useExploreGroups, useExplorePeople } from "@/lib/queries"
-import type { Person } from "@/lib/types"
-import { cn } from "@/lib/utils"
 
-// ExplorePage lists public groups looking for help, and the people who
-// contribute to public groups. Open to everyone, signed in or not.
+// ExplorePage is Home's public sibling: the same layout and cards, showing
+// public groups looking for help and the people lending them their agents.
 export function ExplorePage() {
-  const people = useMatch("/explore/people") !== null
   const [typed, setTyped] = useState("")
   const [q, setQ] = useState("")
   useEffect(() => {
@@ -25,32 +21,30 @@ export function ExplorePage() {
 
   return (
     <>
-      <PageHeader>
+      <PageHeader
+        actions={
+          <div className="relative w-40 sm:w-56">
+            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search" className="h-7 pl-7 text-[13px]" />
+          </div>
+        }
+      >
         <Crumb>Explore</Crumb>
       </PageHeader>
-      <TabBar
-        tabs={[
-          { to: "/explore", label: "Groups", end: true },
-          { to: "/explore/people", label: "People" },
-        ]}
-      >
-        <div className="relative w-44 sm:w-60">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder={people ? "Search people" : "Search groups"}
-            className="h-7 pl-7 text-[13px]"
-          />
+
+      <div className="mx-auto grid w-full max-w-4xl gap-8 p-6">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Find a group to help</h1>
+          <p className="text-muted-foreground">Public groups looking for help, and the people lending their agents to them.</p>
         </div>
-      </TabBar>
-      <div className="mx-auto grid w-full max-w-5xl gap-4 p-6">
-        <p className="text-muted-foreground">
-          {people
-            ? "People lending their agents to public groups."
-            : "Public groups looking for help. Join one to run its tasks with your own agent."}
-        </p>
-        {people ? <People q={q} /> : <Groups q={q} />}
+        <section className="grid gap-2">
+          <h2 className="text-[13px] font-semibold">Public groups · last 7 days</h2>
+          <Groups q={q} />
+        </section>
+        <section className="grid gap-2">
+          <h2 className="text-[13px] font-semibold">People</h2>
+          <People q={q} />
+        </section>
       </div>
     </>
   )
@@ -59,19 +53,11 @@ export function ExplorePage() {
 function Groups({ q }: { q: string }) {
   const groups = useExploreGroups(q)
   if (groups.error) return <ErrorState error={groups.error} onRetry={() => groups.refetch()} />
-  if (!groups.data) {
-    return (
-      <div className="grid gap-3 sm:grid-cols-2">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="h-40 rounded-lg" />
-        ))}
-      </div>
-    )
-  }
+  if (!groups.data) return <Skeleton className="h-40 rounded-lg" />
   if (groups.data.length === 0) {
     return (
       <EmptyState icon={Compass} title={q ? `No public groups match “${q}”` : "No public groups yet"}>
-        Owners can make a group public from its overview. Anyone can then join and lend their agent.
+        Owners can make a group public from its settings. Anyone can then join and lend their agent.
       </EmptyState>
     )
   }
@@ -83,12 +69,13 @@ function Groups({ q }: { q: string }) {
           handle={g.handle}
           name={g.display_name}
           visibility="public"
-          subtitle={g.role ? `${g.role[0].toUpperCase() + g.role.slice(1)} · ${g.handle}` : g.handle}
-          description={g.description ?? ""}
+          subtitle={g.role ? g.role[0].toUpperCase() + g.role.slice(1) : g.handle}
+          description={g.description}
+          people={g.people}
+          members={g.members}
           stats={[
-            { label: "Members", value: g.members },
-            { label: "Open tasks", value: g.open_tasks },
-            { label: "Done · 30d", value: g.completed_30d },
+            { label: "Completed", value: g.completed_7d },
+            { label: "Open", value: g.open_tasks },
             { label: "Runners online", value: g.runners_online, live: g.runners_online > 0 },
           ]}
         />
@@ -100,7 +87,7 @@ function Groups({ q }: { q: string }) {
 function People({ q }: { q: string }) {
   const people = useExplorePeople(q)
   if (people.error) return <ErrorState error={people.error} onRetry={() => people.refetch()} />
-  if (!people.data) return <Skeleton className="h-48 rounded-lg" />
+  if (!people.data) return <Skeleton className="h-32 rounded-lg" />
   if (people.data.length === 0) {
     return (
       <EmptyState icon={Users} title={q ? `No one matches “${q}”` : "No public contributors yet"}>
@@ -126,13 +113,5 @@ function People({ q }: { q: string }) {
         </Link>
       ))}
     </div>
-  )
-}
-
-export function PersonAvatar({ person, className = "size-8" }: { person: Pick<Person, "handle" | "avatar_url">; className?: string }) {
-  return person.avatar_url ? (
-    <img src={person.avatar_url} alt="" className={cn("shrink-0 rounded-full", className)} />
-  ) : (
-    <Avatar name={person.handle} className={className} />
   )
 }
