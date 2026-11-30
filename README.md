@@ -1,2 +1,196 @@
-# botluck
-Sharing pool for agents
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" width="96" height="96" alt="jove logo: a planet with its moons">
+  </picture>
+</p>
+
+<h1 align="center">jove</h1>
+
+<p align="center">
+  <b>Pool your group's coding agents.</b><br>
+  Everyone brings their own agent and their own subscription. jove hands out the work.
+</p>
+
+<p align="center">
+  <a href="https://jove.run">jove.run</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="docs/design.md">Design</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-dark.png">
+    <img src="docs/assets/board-light.png" alt="A jove project board with queued, running, in review and done columns. Two runners are working on tasks.">
+  </picture>
+</p>
+
+## What jove is
+
+A group of people (friends, a team, an open-source crew) shares a project board.
+Each member runs `jove runner` on their own machine, with their own coding agent
+(Claude Code, Codex, Gemini CLI). jove hands each task to a runner with room for
+it, keeps track of it while it runs, and brings the result back for review.
+
+> **Pool the work, never the credentials.** jove never stores, proxies or shares
+> anyone's model login. Each subscription only ever serves its owner, working on
+> projects they chose to join.
+
+Jove is the Roman name for Jupiter. The runners circling a group's work are its
+moons.
+
+## How it works
+
+```
+                    ┌──────────────────────────────┐
+                    │         jove server          │
+                    │ groups · projects · tasks    │
+                    └───▲──────────▲──────────▲────┘
+         claim / status │          │          │   (no credentials, ever)
+              ┌─────────┴──┐ ┌─────┴──────┐ ┌─┴──────────┐
+              │ aisha's    │ │ ben's      │ │ chen's     │
+              │ runner     │ │ runner     │ │ runner     │
+              │ Claude Code│ │ Codex      │ │ Gemini CLI │
+              └─────┬──────┘ └─────┬──────┘ └─────┬──────┘
+                    └──── branch + pull request ──┘
+```
+
+- **Runners connect out.** Each runner long-polls the server over HTTPS, so it
+  works from a laptop behind any router, with no open ports.
+- **One task, one runner.** The server picks the task for the runner, so two
+  runners never get the same one. High priority first, then oldest.
+- **Leases keep work honest.** A runner heartbeats while it works. If it
+  crashes, its lease runs out and the task goes back to the queue for someone
+  else. Ctrl-C hands it back at once.
+- **Nobody's quota gets burned behind their back.** A task an agent fails stays
+  failed until a person retries it, instead of hopping to the next machine.
+
+More in [docs/design.md](docs/design.md).
+
+## What works today
+
+- **Groups and projects**, with roles (owner, maintainer, member, contributor, requester).
+- **Tasks** with Markdown specs, tags and priorities, numbered per project (`recipe-app#42`).
+- **Runners** with live presence, leases, heartbeats and automatic requeue.
+  The agent is a stand-in that pretends to work while the sandbox is built.
+- **A web app**: board, list and task views that update live, and runner status at a glance.
+- **Insights** for every group and project: who picked up what, success rates,
+  time waiting in the queue, agent time and daily throughput.
+- **A CLI for everything**, with `--json` output for scripts and agents.
+- **One Go binary** with the web app embedded, backed by SQLite.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
+    <img src="docs/assets/overview-light.png" alt="A group's overview: tasks completed, success rate, average wait, agent time, a chart of tasks finished per day, and a table of who did the work.">
+  </picture>
+</p>
+
+## Quick start
+
+You need Go 1.22+ and Node 20+.
+
+```sh
+git clone https://github.com/grandimam/jove && cd jove
+make build                 # builds the web app and bin/jove
+./bin/jove server          # http://localhost:7070
+```
+
+In a second terminal, make a group, a project and some work:
+
+```sh
+export JOVE_PROJECT=weekend-hackers/recipe-app
+./bin/jove group create weekend-hackers --name "Weekend Hackers"
+./bin/jove project create $JOVE_PROJECT --repo https://github.com/weekend-hackers/recipe-app
+./bin/jove task add "Add search by ingredient" --tag backend --spec "Users type ingredients…"
+./bin/jove task add "Fix login crash" --priority high
+```
+
+Then start a runner or two, and open http://localhost:7070 to watch them work:
+
+```sh
+./bin/jove runner start --name macbook
+./bin/jove runner start --name desktop      # in a third terminal
+```
+
+## CLI
+
+| Command | What it does |
+|---|---|
+| `jove server` | Run the server (`--addr`, `--db`, `--lease`) |
+| `jove group create <handle>` · `list` | Groups you own or belong to |
+| `jove project create <owner>/<name>` · `list` | Projects in a group, or under your own handle |
+| `jove task add <title>` | Queue a task (`--spec`, `--spec-file`, `--tag`, `--priority`) |
+| `jove task list` · `show` · `cancel` · `retry` | Inspect and manage tasks |
+| `jove board [owner/project]` | The board, in your terminal |
+| `jove runner start -p <owner/project>` | Work on tasks from this machine |
+| `jove runner list` | Your runners and what they're doing |
+
+Every command takes `--json`. `-p owner/project` (or `$JOVE_PROJECT`) picks the
+project and `--server` (or `$JOVE_SERVER`) picks the server. Tasks can be named
+`owner/project#42` anywhere.
+
+## Status
+
+Early and moving fast. The hosted instance at [jove.run](https://jove.run) is
+private while GitHub sign-in is finished; until then it is unlocked with a
+shared access token.
+
+## Roadmap
+
+| | Milestone | |
+|---|---|---|
+| 1 | Groups, projects, tasks, the board | ✅ |
+| 2 | Runners: long-polling, leases, heartbeats, requeue | ✅ |
+| · | Web app (React, shadcn/ui) with insights | ✅ |
+| 3 | GitHub sign-in, handles, `jove login`, public and private groups, primary owners | in progress |
+| 4 | A sandbox per task: a container that sees only the repo, with an outbound allowlist | |
+| 5 | Real agents (Claude Code, Codex) and pull requests through the jove GitHub App | |
+| 6 | Fair scheduling: round-robin by requester, caps, tags | |
+| 7 | Scale: Postgres and more than one server | |
+
+## Development
+
+```sh
+make build    # web app + Go binary
+make check    # go vet, Go tests with the race detector, web typecheck and tests
+```
+
+For the web app (React, TypeScript, Tailwind, shadcn/ui, TanStack Query), run
+`./bin/jove server` in one terminal and `cd web && npm run dev` in another, then
+open http://localhost:5173. Vite proxies the API and reloads as you edit.
+
+```
+cmd/jove/          the single binary
+internal/api/      JSON types shared by the server and its clients
+internal/naming/   handles, project names, owner/project#42
+internal/store/    SQLite schema, migrations, permissions, insights
+internal/server/   HTTP API, long-poll hub, lease sweeper
+internal/client/   typed API client
+internal/runner/   the runner loop; agents/ holds agent adapters
+internal/web/      serves the built web app from inside the binary
+internal/github/   GitHub App sign-in and webhooks (in progress)
+internal/secrets/  encryption for secrets kept at rest
+internal/cli/      commands and the terminal board
+web/               the web app (React + Vite)
+deploy/            systemd units, Caddyfile, setup and deploy scripts
+docs/              design notes
+```
+
+## Deploying
+
+`deploy/` holds everything for one Linux host: systemd units for jove and for
+Caddy, which gets the HTTPS certificate, plus an idempotent setup script.
+
+```sh
+JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy
+```
+
+That runs the checks, builds for Linux, copies everything over and restarts the
+services.
+
+## License
+
+[MIT](LICENSE)
