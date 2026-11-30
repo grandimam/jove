@@ -30,7 +30,8 @@ const (
 	deviceTTL     = 10 * time.Minute
 	setupTTL      = time.Hour
 	settingApp    = "github_app"
-	settingSetup  = "setup_code"
+	settingSetup  = "setup_code"        // hash of the setup code, checked on entry
+	settingSealed = "setup_code_sealed" // the code itself, encrypted, so restarts keep it
 	maxAppNameLen = 34 // GitHub's limit
 )
 
@@ -137,8 +138,24 @@ func (s *Server) Init(ctx context.Context) (setupCode string, err error) {
 		s.setApp(&app)
 		return "", nil
 	}
+	// Keep the same code across restarts until it's used, so the operator
+	// isn't chasing a new one after every deploy.
+	if sealed, ok, err := s.store.Setting(ctx, settingSealed); err != nil {
+		return "", err
+	} else if ok {
+		if plain, err := s.cfg.Secrets.Open(sealed); err == nil {
+			return string(plain), nil
+		}
+	}
 	code := randomCode()
+	sealedCode, err := s.cfg.Secrets.Seal([]byte(code))
+	if err != nil {
+		return "", err
+	}
 	if err := s.store.PutSetting(ctx, settingSetup, hashCode(code)); err != nil {
+		return "", err
+	}
+	if err := s.store.PutSetting(ctx, settingSealed, sealedCode); err != nil {
 		return "", err
 	}
 	return code, nil
@@ -177,7 +194,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 func (s *Server) githubLogin(w http.ResponseWriter, r *http.Request) {
 	app := s.githubApp()
 	if app == nil {
-		http.Redirect(w, r, "/", http.StatusFound)
+		s.authPageLink(w, http.StatusServiceUnavailable, "Sign-in isn't set up yet",
+			"This server hasn't been connected to GitHub. If you run it, finish setup with the code from the server's log.",
+			"/setup", "Finish setup")
 		return
 	}
 	state := randomString()
@@ -377,9 +396,11 @@ func (s *Server) setupCreated(w http.ResponseWriter, r *http.Request) {
 		s.fail500(w, r, err)
 		return
 	}
-	if err := s.store.DeleteSetting(r.Context(), settingSetup); err != nil {
-		s.fail500(w, r, err)
-		return
+	for _, key := range []string{settingSetup, settingSealed} {
+		if err := s.store.DeleteSetting(r.Context(), key); err != nil {
+			s.fail500(w, r, err)
+			return
+		}
 	}
 	s.setApp(&app)
 	s.setupMu.Lock()
@@ -492,6 +513,10 @@ func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge tim
 // authPage is a plain page for the redirects in the sign-in and setup flows,
 // which land outside the web app.
 func (s *Server) authPage(w http.ResponseWriter, status int, title, body string) {
+	s.authPageLink(w, status, title, body, "/", "Back to jove")
+}
+
+func (s *Server) authPageLink(w http.ResponseWriter, status int, title, body, href, label string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	w.WriteHeader(status)
@@ -499,8 +524,8 @@ func (s *Server) authPage(w http.ResponseWriter, status int, title, body string)
 <title>%s · jove</title>
 <body style="font:15px/1.5 system-ui,sans-serif;max-width:32rem;margin:6rem auto;padding:0 1.25rem;color:#1b1b1f">
 <h1 style="font-size:20px;margin:0 0 .5rem">%s</h1><p style="color:#6b6f76;margin:0 0 1.5rem">%s</p>
-<a href="/" style="color:#5e6ad2">Back to jove</a></body>`,
-		html.EscapeString(title), html.EscapeString(title), html.EscapeString(body))
+<a href="%s" style="color:#5e6ad2">%s</a></body>`,
+		html.EscapeString(title), html.EscapeString(title), html.EscapeString(body), html.EscapeString(href), html.EscapeString(label))
 }
 
 func (s *Server) fail500(w http.ResponseWriter, r *http.Request, err error) {

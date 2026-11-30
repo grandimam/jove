@@ -205,6 +205,9 @@ func TestSetup(t *testing.T) {
 	if len(e.code) != 14 {
 		t.Fatalf("setup code %q", e.code)
 	}
+	if resp, body := e.do(b, "GET", "/auth/github/login", nil); resp.StatusCode != 503 || !strings.Contains(body, "/setup") {
+		t.Fatalf("sign-in before setup should explain, not bounce: %d %q", resp.StatusCode, body)
+	}
 	if resp, _ := e.do(b, "POST", "/v1/setup/manifest", api.SetupManifestRequest{Name: "x"}); resp.StatusCode != 403 {
 		t.Fatalf("manifest before verify: %d", resp.StatusCode)
 	}
@@ -427,5 +430,23 @@ func TestWebAppLoadsSignedOut(t *testing.T) {
 	}
 	if resp, _ := e.do(b, "GET", "/v1/me", nil); resp.StatusCode != 401 {
 		t.Fatalf("/v1/me signed out: %d", resp.StatusCode)
+	}
+}
+
+func TestSetupCodeSurvivesRestarts(t *testing.T) {
+	ctx := context.Background()
+	st, _ := store.Open(ctx, ":memory:")
+	t.Cleanup(func() { st.Close() })
+	box, _ := secrets.New(bytes.Repeat([]byte{9}, 32))
+	boot := func() string {
+		code, err := server.New(server.Config{Store: st, Secrets: box, PublicURL: "http://x"}).Init(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	first := boot()
+	if again := boot(); again != first || first == "" {
+		t.Fatalf("setup code changed across restarts: %q then %q", first, again)
 	}
 }
