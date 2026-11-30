@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X jove.run/jove/internal/cli.Version=$(VERSION)
 export GOTOOLCHAIN := local
 
-.PHONY: build web web-deps test vet check run clean
+.PHONY: build web web-deps test vet check run clean release
 
 build: web
 	go build -ldflags "$(LDFLAGS)" -o bin/jove ./cmd/jove
@@ -28,7 +28,23 @@ run: build
 	./bin/jove server
 
 clean:
-	rm -rf bin internal/web/dist/app
+	rm -rf bin dist internal/web/dist/app
+
+# Release archives for the one-line installer (web/public/install.sh):
+#   make release VERSION=v0.1.0 && gh release create v0.1.0 dist/release/*
+# Release builds talk to https://jove.run unless told otherwise.
+RELEASE_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
+release: check web
+	rm -rf dist/release && mkdir -p dist/release
+	@for t in $(RELEASE_TARGETS); do \
+		os=$${t%/*}; arch=$${t#*/}; echo "building $$os/$$arch"; \
+		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
+			-ldflags "-s -w $(LDFLAGS) -X jove.run/jove/internal/cli.DefaultServer=https://jove.run" \
+			-o dist/release/jove ./cmd/jove || exit 1; \
+		tar -czf dist/release/jove_$${os}_$${arch}.tar.gz -C dist/release jove; \
+		rm dist/release/jove; \
+	done
+	cd dist/release && shasum -a 256 *.tar.gz > checksums.txt && cat checksums.txt
 
 # JOVE_DEPLOY_HOST=ec2-user@host JOVE_DEPLOY_KEY=path/to/key.pem make deploy
 .PHONY: deploy
