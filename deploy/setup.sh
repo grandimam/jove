@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# One-time (and safe to re-run) setup of a jove host. Run as root on the
+# host, from a directory containing jove.service, caddy.service and
+# Caddyfile. Tested on Amazon Linux 2023; needs systemd, curl and tar.
+set -euo pipefail
+
+CADDY_VERSION="${CADDY_VERSION:-2.11.9}"
+
+# Users that own the services.
+id jove  >/dev/null 2>&1 || useradd --system --home-dir /var/lib/jove  --shell /sbin/nologin jove
+id caddy >/dev/null 2>&1 || useradd --system --home-dir /var/lib/caddy --shell /sbin/nologin caddy
+install -d -o caddy -g caddy -m 750 /var/lib/caddy
+install -d -o root  -g root  -m 755 /etc/caddy
+install -d -o root  -g jove  -m 750 /etc/jove
+
+# The access token is generated once, on the host, and never overwritten.
+if [ ! -f /etc/jove/jove.env ]; then
+	umask 027
+	echo "JOVE_ACCESS_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /etc/jove/jove.env
+	chown root:jove /etc/jove/jove.env
+	chmod 640 /etc/jove/jove.env
+	echo "generated a new access token in /etc/jove/jove.env"
+fi
+
+# Caddy, verified against the release's published checksums.
+if ! /usr/local/bin/caddy version 2>/dev/null | grep -q "v${CADDY_VERSION} "; then
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	base="https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}"
+	tarball="caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+	curl -fsSL -o "$tmp/$tarball" "$base/$tarball"
+	curl -fsSL -o "$tmp/checksums.txt" "$base/caddy_${CADDY_VERSION}_checksums.txt"
+	(cd "$tmp" && grep " ${tarball}\$" checksums.txt | sha512sum -c -)
+	tar -xzf "$tmp/$tarball" -C "$tmp" caddy
+	install -m 755 "$tmp/caddy" /usr/local/bin/caddy
+	echo "installed caddy v${CADDY_VERSION}"
+fi
+
+install -m 644 Caddyfile     /etc/caddy/Caddyfile
+install -m 644 jove.service  /etc/systemd/system/jove.service
+install -m 644 caddy.service /etc/systemd/system/caddy.service
+systemctl daemon-reload
+systemctl enable --quiet jove caddy

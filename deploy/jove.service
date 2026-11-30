@@ -1,0 +1,21 @@
+[Unit]
+Description=jove server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=jove
+Group=jove
+# Holds JOVE_ACCESS_TOKEN, which the server then requires on every API call.
+EnvironmentFile=/etc/jove/jove.env
+ExecStart=/usr/local/bin/jove server --addr 127.0.0.1:7070 --db /var/lib/jove/jove.db
+Restart=on-failure
+RestartSec=2
+StateDirectory=jove
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
