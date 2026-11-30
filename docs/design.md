@@ -111,13 +111,24 @@ Details that matter:
 - A runner runs its owner's own tasks first.
 - Contribution is recognized, not paid.
 
-## The access token (temporary)
+## Sign-in
 
-Until GitHub sign-in exists, every request acts as one dev user. A public
-server is therefore locked with one shared access token
-(`Jove-Access-Token` header; `--access-token` / `JOVE_ACCESS_TOKEN` in the
-CLI; a prompt in the web board). It keeps strangers out; it does not tell
-members apart. Sign-in replaces it.
+People sign in with GitHub, through one GitHub App per jove server that does
+both jobs: identity now, and repository access later.
+
+- **Setup.** A fresh server prints a one-time setup code to its log. Whoever
+  can read the log opens the server, enters the code and presses Create on
+  GitHub (the manifest flow); jove stores the App's credentials encrypted
+  with a key kept beside the database. The code then stops working.
+- **Browsers** get a session cookie (HttpOnly, SameSite=Lax, 30 days). Writes
+  that ride on the cookie must carry an `X-Jove-Client` header, which other
+  sites can't add, so cross-site requests can't act as you.
+- **The CLI and runners** use `jove login`: the CLI shows a code, you approve
+  it at /activate while signed in, and the CLI receives its own revocable
+  token.
+- **Handles** come from the GitHub login, lowercased; if it's taken or
+  reserved, jove adds a number.
+- **Groups** have a primary owner: whoever created them.
 
 ## Storage
 

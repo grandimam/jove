@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://jove.run">jove.run</a> ·
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#install">Install</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="docs/design.md">Design</a> ·
   <a href="#roadmap">Roadmap</a>
@@ -71,6 +71,8 @@ More in [docs/design.md](docs/design.md).
 
 ## What works today
 
+- **Sign in with GitHub**, with handles taken from your GitHub login. Whoever
+  creates a group is its primary owner.
 - **Groups and projects**, with roles (owner, maintainer, member, contributor, requester).
 - **Tasks** with Markdown specs, tags and priorities, numbered per project (`recipe-app#42`).
 - **Runners** with live presence, leases, heartbeats and automatic requeue.
@@ -88,38 +90,51 @@ More in [docs/design.md](docs/design.md).
   </picture>
 </p>
 
-## Quick start
-
-You need Go 1.22+ and Node 20+.
+## Install
 
 ```sh
-git clone https://github.com/grandimam/jove && cd jove
-make build                 # builds the web app and bin/jove
-./bin/jove server          # http://localhost:7070
+curl -fsSL https://jove.run/install.sh | sh
 ```
 
-In a second terminal, make a group, a project and some work:
+One binary for macOS and Linux (Intel and ARM): the CLI, the runner and the
+server. The script checks the download against the release's checksums.
+
+## Use it
+
+Sign in at [jove.run](https://jove.run) with GitHub, create a group and a
+project, and queue some tasks. Then put your machine to work on them:
+
+```sh
+jove login                                  # approve in the browser
+jove runner start -p weekend-hackers/recipe-app
+```
+
+Everything in the web app works from the terminal too:
 
 ```sh
 export JOVE_PROJECT=weekend-hackers/recipe-app
-./bin/jove group create weekend-hackers --name "Weekend Hackers"
-./bin/jove project create $JOVE_PROJECT --repo https://github.com/weekend-hackers/recipe-app
-./bin/jove task add "Add search by ingredient" --tag backend --spec "Users type ingredients…"
-./bin/jove task add "Fix login crash" --priority high
+jove task add "Add search by ingredient" --tag backend --spec "Users type ingredients…"
+jove task add "Fix login crash" --priority high
+jove board
 ```
 
-Then start a runner or two, and open http://localhost:7070 to watch them work:
+## Run your own
 
 ```sh
-./bin/jove runner start --name macbook
-./bin/jove runner start --name desktop      # in a third terminal
+jove server --addr :7070 --public-url https://jove.example.com
 ```
+
+On first start the server prints a one-time setup code. Open the server in a
+browser, enter the code, and press Create on GitHub: jove registers its own
+GitHub App and people can sign in. For local development without GitHub,
+`jove server --dev` signs every request in as one user.
 
 ## CLI
 
 | Command | What it does |
 |---|---|
-| `jove server` | Run the server (`--addr`, `--db`, `--lease`) |
+| `jove login` · `logout` · `whoami` | Sign this machine in to a server, approved in the browser |
+| `jove server` | Run the server (`--addr`, `--public-url`, `--db`, `--dev`) |
 | `jove group create <handle>` · `list` | Groups you own or belong to |
 | `jove project create <owner>/<name>` · `list` | Projects in a group, or under your own handle |
 | `jove task add <title>` | Queue a task (`--spec`, `--spec-file`, `--tag`, `--priority`) |
@@ -134,9 +149,8 @@ project and `--server` (or `$JOVE_SERVER`) picks the server. Tasks can be named
 
 ## Status
 
-Early and moving fast. The hosted instance at [jove.run](https://jove.run) is
-private while GitHub sign-in is finished; until then it is unlocked with a
-shared access token.
+Early and moving fast. Runners use a stand-in agent until the sandbox and the
+real agent adapters land (milestones 4 and 5).
 
 ## Roadmap
 
@@ -145,7 +159,8 @@ shared access token.
 | 1 | Groups, projects, tasks, the board | ✅ |
 | 2 | Runners: long-polling, leases, heartbeats, requeue | ✅ |
 | · | Web app (React, shadcn/ui) with insights | ✅ |
-| 3 | GitHub sign-in, handles, `jove login`, public and private groups, primary owners | in progress |
+| 3 | GitHub sign-in, handles, `jove login`, primary owners, a one-line installer | ✅ |
+| · | Invites, and public groups anyone can join and run tasks for | next |
 | 4 | A sandbox per task: a container that sees only the repo, with an outbound allowlist | |
 | 5 | Real agents (Claude Code, Codex) and pull requests through the jove GitHub App | |
 | 6 | Fair scheduling: round-robin by requester, caps, tags | |
@@ -158,9 +173,12 @@ make build    # web app + Go binary
 make check    # go vet, Go tests with the race detector, web typecheck and tests
 ```
 
-For the web app (React, TypeScript, Tailwind, shadcn/ui, TanStack Query), run
-`./bin/jove server` in one terminal and `cd web && npm run dev` in another, then
-open http://localhost:5173. Vite proxies the API and reloads as you edit.
+You need Go 1.22+ and Node 20+. For the web app (React, TypeScript, Tailwind,
+shadcn/ui, TanStack Query), run `./bin/jove server --dev` in one terminal and
+`cd web && npm run dev` in another, then open http://localhost:5173. Vite
+proxies the API and reloads as you edit.
+
+`make release VERSION=v0.1.0` builds the archives the installer downloads.
 
 ```
 cmd/jove/          the single binary
@@ -171,7 +189,7 @@ internal/server/   HTTP API, long-poll hub, lease sweeper
 internal/client/   typed API client
 internal/runner/   the runner loop; agents/ holds agent adapters
 internal/web/      serves the built web app from inside the binary
-internal/github/   GitHub App sign-in and webhooks (in progress)
+internal/github/   GitHub App setup, sign-in and webhooks
 internal/secrets/  encryption for secrets kept at rest
 internal/cli/      commands and the terminal board
 web/               the web app (React + Vite)
