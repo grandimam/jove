@@ -12,6 +12,10 @@ ssh_opts=(-o BatchMode=yes)
 cd "$(dirname "$0")/.."
 # The public URL comes from the Caddyfile's site address unless overridden.
 JOVE_PUBLIC_URL="${JOVE_PUBLIC_URL:-https://$(awk '$2 == "{" && $1 !~ /^#/ { print $1; exit }' deploy/Caddyfile)}"
+# The product's landing page is for jove.run itself; self-hosted servers skip it.
+if [ -z "${JOVE_LANDING:-}" ]; then
+	case "$JOVE_PUBLIC_URL" in https://jove.run) JOVE_LANDING=true ;; *) JOVE_LANDING=false ;; esac
+fi
 version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 echo "building the web UI"
 make web >/dev/null
@@ -23,7 +27,7 @@ stage=$(ssh "${ssh_opts[@]}" "$JOVE_DEPLOY_HOST" mktemp -d)
 scp -q "${ssh_opts[@]}" bin/jove-linux-amd64 deploy/setup.sh deploy/jove.service deploy/caddy.service deploy/Caddyfile "$JOVE_DEPLOY_HOST:$stage/"
 ssh "${ssh_opts[@]}" "$JOVE_DEPLOY_HOST" "set -e
 	cd $stage
-	sudo JOVE_PUBLIC_URL=$JOVE_PUBLIC_URL bash setup.sh
+	sudo JOVE_PUBLIC_URL=$JOVE_PUBLIC_URL JOVE_LANDING=$JOVE_LANDING bash setup.sh
 	sudo install -m 755 jove-linux-amd64 /usr/local/bin/jove
 	sudo systemctl restart jove
 	sudo systemctl reload-or-restart caddy
@@ -35,6 +39,6 @@ ssh "${ssh_opts[@]}" "$JOVE_DEPLOY_HOST" "set -e
 	code=\$(sudo journalctl -u jove -n 200 --no-pager -o cat | grep -o 'setup_code=[A-Z0-9-]*' | tail -1 | cut -d= -f2)
 	if [ -n \"\$code\" ] && ! curl -fsS http://127.0.0.1:7070/v1/auth/status | grep -q '\"configured\":true'; then
 		echo
-		echo \"Not connected to GitHub yet. Open $JOVE_PUBLIC_URL and enter the setup code: \$code\"
+		echo \"Not connected to GitHub yet. Open $JOVE_PUBLIC_URL/setup and enter the setup code: \$code\"
 	fi"
 echo "deployed to $JOVE_PUBLIC_URL. Health: $(curl -fsS --max-time 10 "$JOVE_PUBLIC_URL/v1/health" || echo 'not reachable yet (the certificate may still be issuing)')"

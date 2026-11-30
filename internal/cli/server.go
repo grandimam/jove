@@ -22,7 +22,7 @@ import (
 
 func serverCmd() *cobra.Command {
 	var addr, dbPath, publicURL, keyFile, devUser string
-	var dev, debug bool
+	var dev, debug, landing bool
 	var lease time.Duration
 	var maxExpiries int
 	cmd := &cobra.Command{
@@ -91,7 +91,7 @@ user. It only works on a loopback address.`,
 				Store: st, Version: Version, Log: log,
 				PublicURL: publicURL, Secrets: box, DevUser: user,
 				Lease: lease, MaxExpiries: maxExpiries,
-				Web: web.Handler(),
+				Web: web.Handler(), Landing: landing,
 			})
 			setupCode, err := api.Init(ctx)
 			if err != nil {
@@ -127,6 +127,7 @@ user. It only works on a loopback address.`,
 	cmd.Flags().StringVar(&publicURL, "public-url", os.Getenv("JOVE_PUBLIC_URL"), "URL people reach the server at (env JOVE_PUBLIC_URL; default http://<addr>)")
 	cmd.Flags().StringVar(&keyFile, "secret-key-file", "", "key that encrypts stored secrets (default <db>.key; created if missing)")
 	cmd.Flags().BoolVar(&dev, "dev", false, "local development: every request acts as the user \"dev\", no sign-in")
+	cmd.Flags().BoolVar(&landing, "landing", os.Getenv("JOVE_LANDING") == "true", "show signed-out visitors the product's landing page (env JOVE_LANDING=true)")
 	cmd.Flags().StringVar(&devUser, "dev-user", "", "like --dev, with this handle")
 	cmd.Flags().DurationVar(&lease, "lease", 60*time.Second, "how long a runner keeps a task without heartbeating")
 	cmd.Flags().IntVar(&maxExpiries, "max-expiries", 3, "times a task's lease may run out before it fails")

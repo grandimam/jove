@@ -42,7 +42,8 @@ const (
 type AuthStatus struct {
 	Configured bool   `json:"configured"` // a GitHub App is connected
 	SignedIn   bool   `json:"signed_in"`
-	Dev        bool   `json:"dev"` // local dev mode: everyone is one user
+	Dev        bool   `json:"dev"`     // local dev mode: everyone is one user
+	Landing    bool   `json:"landing"` // show the product's landing page to signed-out visitors
 	AppSlug    string `json:"app_slug,omitempty"`
 	AppURL     string `json:"app_url,omitempty"`
 	InstallURL string `json:"install_url,omitempty"`

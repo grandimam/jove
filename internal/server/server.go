@@ -42,6 +42,9 @@ type Config struct {
 
 	// Web serves the browser UI; nil serves none.
 	Web http.Handler
+	// Landing shows signed-out visitors the product's landing page instead of
+	// a bare sign-in screen. On for jove.run; self-hosted servers leave it off.
+	Landing bool
 
 	Lease       time.Duration // how long a claim lasts without a heartbeat (default 60s)
 	MaxExpiries int           // lease expiries before a task fails (default 3)

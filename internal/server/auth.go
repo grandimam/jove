@@ -153,7 +153,7 @@ func (s *Server) setApp(app *github.App) {
 }
 
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
-	st := api.AuthStatus{SignedIn: s.actor(r).ID != 0, Dev: s.cfg.DevUser.ID != 0}
+	st := api.AuthStatus{SignedIn: s.actor(r).ID != 0, Dev: s.cfg.DevUser.ID != 0, Landing: s.cfg.Landing}
 	if app := s.githubApp(); app != nil {
 		st.Configured = true
 		st.AppSlug = app.Slug

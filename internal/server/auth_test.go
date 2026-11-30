@@ -196,8 +196,11 @@ func (e *authEnv) me(c *http.Client) (int, api.Me) {
 func TestSetup(t *testing.T) {
 	e := newAuthEnv(t)
 	b := browser()
-	if st := e.status(b); st.Configured || st.SignedIn || st.Dev {
+	if st := e.status(b); st.Configured || st.SignedIn || st.Dev || st.Landing {
 		t.Fatalf("fresh status = %+v", st)
+	}
+	if st := newAuthEnv(t, func(c *server.Config) { c.Landing = true }).status(b); !st.Landing {
+		t.Fatalf("landing server status = %+v", st)
 	}
 	if len(e.code) != 14 {
 		t.Fatalf("setup code %q", e.code)
