@@ -1,8 +1,9 @@
 import { FolderGit2, Globe, Lock, LogIn, Settings, UserPlus } from "lucide-react"
-import { useState } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { useEffect, useRef, useState } from "react"
+import { Link, useLocation, useParams, useSearchParams } from "react-router"
 import { toast } from "sonner"
-import { GroupMark } from "@/components/icons"
+import { GroupGitHub } from "@/components/github"
+import { GroupMark, PersonAvatar } from "@/components/icons"
 import { InsightsView } from "@/components/insights/InsightsView"
 import { usePublicMode } from "@/components/mode"
 import { NewProjectDialog } from "@/components/NewProjectDialog"
@@ -21,10 +22,9 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { APIError } from "@/lib/api"
-import { can, useGroup, useGroupMembership, useMe, usePerson, useProjects, useUpdateGroup } from "@/lib/queries"
+import { can, useGroup, useGroupMembers, useGroupMembership, useLinkGitHub, useMe, usePerson, useProjects, useUpdateGroup } from "@/lib/queries"
 import type { Group } from "@/lib/types"
 import { cn } from "@/lib/utils"
-import { PersonAvatar } from "@/pages/ExplorePage"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 
 // OwnerPage is jove.run/<handle>: a group's overview, or a person's profile
@@ -49,6 +49,7 @@ function GroupPage({ group }: { group: Group }) {
   const [newProject, setNewProject] = useState(false)
   const [settings, setSettings] = useState(false)
   const name = group.display_name || owner
+  useGitHubReturn(group, () => setSettings(true))
   const viewer = group.role === "viewer"
   const roleLabel = group.primary_owner === me.data?.handle ? "Primary owner" : viewer ? null : group.role
 
@@ -97,9 +98,9 @@ function GroupPage({ group }: { group: Group }) {
             {group.visibility}
           </span>
           <span aria-hidden="true">·</span>
-          <span>
+          <a href="#members" className="hover:text-foreground">
             {group.members} member{group.members === 1 ? "" : "s"}
-          </span>
+          </a>
         </span>
       </PageHeader>
 
@@ -139,12 +140,81 @@ function GroupPage({ group }: { group: Group }) {
         ) : (
           <InsightsView owner={owner} />
         )}
+
+        <Members group={group} />
       </div>
 
       {can.manage(group.role) && <NewProjectDialog open={newProject} onOpenChange={setNewProject} defaultOwner={owner} />}
       {group.role === "owner" && <GroupSettings group={group} open={settings} onOpenChange={setSettings} />}
     </>
   )
+}
+
+// Members lists everyone in the group, owners first, with what their
+// runners finished for it.
+function Members({ group }: { group: Group }) {
+  const members = useGroupMembers(group.handle)
+  const [all, setAll] = useState(false)
+  const shown = all ? members.data : members.data?.slice(0, 8)
+  return (
+    <section id="members" className="grid scroll-mt-16 gap-2">
+      <h2 className="text-[13px] font-semibold">
+        Members <span className="font-normal text-muted-foreground">· {group.members}</span>
+      </h2>
+      {members.error ? (
+        <ErrorState error={members.error} onRetry={() => members.refetch()} />
+      ) : !members.data ? (
+        <Skeleton className="h-28 rounded-lg" />
+      ) : (
+        <div className="divide-y overflow-hidden rounded-lg border bg-card">
+          {shown!.map((m) => (
+            <Link key={m.handle} to={`/${m.handle}`} className="flex h-14 items-center gap-3 px-4 text-[13px] hover:bg-accent/50">
+              <PersonAvatar person={m} className="size-7" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{m.display_name || m.handle}</div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {m.handle} · {m.handle === group.primary_owner ? "Primary owner" : m.role[0].toUpperCase() + m.role.slice(1)}
+                </div>
+              </div>
+              <div className="w-24 text-right">
+                <div className="font-semibold tabular-nums">{m.completed}</div>
+                <div className="text-xs text-muted-foreground">tasks done</div>
+              </div>
+            </Link>
+          ))}
+          {!all && members.data.length > 8 && (
+            <button type="button" onClick={() => setAll(true)} className="h-10 w-full text-[13px] text-muted-foreground hover:bg-accent/50 hover:text-foreground">
+              Show all {members.data.length}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+// useGitHubReturn handles coming back from GitHub after installing the jove
+// app (?settings=github&installation_id=…): link that account to the group
+// if it has none yet, and show the settings.
+function useGitHubReturn(group: Group, openSettings: () => void) {
+  const [params, setParams] = useSearchParams()
+  const link = useLinkGitHub(group.handle)
+  const done = useRef(false)
+  useEffect(() => {
+    if (done.current || group.role !== "owner" || params.get("settings") !== "github") return
+    done.current = true
+    const id = Number(params.get("installation_id"))
+    setParams({}, { replace: true })
+    if (id && !group.github) {
+      link.mutate(id, {
+        onSuccess: (g) => toast.success(`Connected to GitHub`, { description: g && `Repositories live in ${g.github?.account}.` }),
+        onError: (e) => toast.error(e.message),
+        onSettled: openSettings,
+      })
+    } else {
+      openSettings()
+    }
+  }, [group, params, setParams, link, openSettings])
 }
 
 function GroupSettings({ group, open, onOpenChange }: { group: Group; open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -199,6 +269,10 @@ function GroupSettings({ group, open, onOpenChange }: { group: Group; open: bool
                 </button>
               ))}
             </div>
+          </div>
+          <div className="grid gap-2">
+            <span className="text-sm font-medium">Where repositories live</span>
+            <GroupGitHub group={group} active={open} />
           </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>

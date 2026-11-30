@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./api"
-import type { CreateTaskRequest } from "./types"
+import type { CreateTaskRequest, RepoChoice } from "./types"
 
 // Boards refresh this often. Polling is plenty at this scale; the API can
 // grow a push channel later.
@@ -35,6 +35,10 @@ export function useMe() {
 
 export function useGroup(handle: string) {
   return useQuery({ queryKey: ["group", handle], queryFn: () => api.group(handle), retry: false, enabled: handle !== "" })
+}
+
+export function useGroupMembers(handle: string) {
+  return useQuery({ queryKey: ["group", handle, "members"], queryFn: () => api.groupMembers(handle), retry: false })
 }
 
 export function usePerson(handle: string, enabled = true) {
@@ -142,7 +146,36 @@ export function useCreateGroup() {
 export function useCreateProject() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: { owner: string; name: string; repoURL?: string }) => api.createProject(v.owner, v.name, v.repoURL),
+    mutationFn: (v: { owner: string; name: string; repo?: RepoChoice }) => api.createProject(v.owner, v.name, v.repo),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+  })
+}
+
+// GitHub: where the app is installed, a group's link to one, its repos.
+export function useInstallations(enabled: boolean) {
+  return useQuery({ queryKey: ["github", "installations"], queryFn: api.installations, enabled, retry: false })
+}
+
+export function useGroupRepos(group: string, enabled: boolean) {
+  return useQuery({ queryKey: ["github", "repos", group], queryFn: () => api.groupRepos(group), enabled, retry: false, staleTime: 30_000 })
+}
+
+export function useLinkGitHub(group: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (installationID: number | null) =>
+      installationID ? api.linkGitHub(group, installationID) : api.unlinkGitHub(group).then(() => undefined),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["group", group] })
+      qc.invalidateQueries({ queryKey: ["github", "repos", group] })
+    },
+  })
+}
+
+export function useSetProjectRepo(owner: string, project: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (repo: RepoChoice) => api.setProjectRepo(owner, project, repo),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
   })
 }

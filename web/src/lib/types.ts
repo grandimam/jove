@@ -38,7 +38,38 @@ export interface Group {
   members: number
   projects: number
   created_at: string
+  github?: GitHubAccount
+  people: Member[] // the first few members, owners first
 }
+
+export interface Member {
+  handle: string
+  display_name?: string
+  avatar_url?: string
+  role: Role
+  completed: number // tasks their runners finished for the group (full list only)
+  joined_at: string
+}
+
+// GitHubAccount is a GitHub user or organization where the jove app is installed.
+export interface GitHubAccount {
+  installation_id: number
+  account: string
+  account_type: "User" | "Organization"
+  repository_selection: "all" | "selected"
+  manage_url: string
+}
+
+export interface Repo {
+  full_name: string
+  html_url: string
+  private: boolean
+  description?: string
+  default_branch?: string
+}
+
+// RepoChoice connects an existing repository or creates a new one.
+export type RepoChoice = { connect: string } | { create: { name: string; private: boolean; description?: string } }
 
 export interface GroupCard {
   handle: string
@@ -47,9 +78,10 @@ export interface GroupCard {
   members: number
   projects: number
   open_tasks: number
-  completed_30d: number
+  completed_7d: number
   runners_online: number
   role?: Role
+  people: Member[]
   created_at: string
 }
 
@@ -67,7 +99,9 @@ export interface Project {
   owner: string
   name: string
   repo_url?: string
+  github_repo?: string
   created_at: string
+  warning?: string
 }
 
 export interface Task {

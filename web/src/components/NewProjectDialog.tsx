@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
-import { useNavigate } from "react-router"
+import { Link, useNavigate } from "react-router"
 import { toast } from "sonner"
+import { emptyRepoDraft, repoChoice, repoDraftReady, RepoPicker, type RepoDraft } from "@/components/github"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -13,7 +14,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useCreateProject, useGroups, useMe } from "@/lib/queries"
+import { useCreateProject, useGroup, useGroups, useMe } from "@/lib/queries"
 
 const NAME = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/
 
@@ -38,7 +39,11 @@ export function NewProjectDialog({
   ]
   const [owner, setOwner] = useState("")
   const [name, setName] = useState("")
-  const [repo, setRepo] = useState("")
+  const [repo, setRepo] = useState<RepoDraft>(emptyRepoDraft)
+  const [repoNamed, setRepoNamed] = useState(false) // the repo name was typed, so stop following the project name
+  const isGroup = owner !== "" && owner !== me.data?.handle
+  const group = useGroup(isGroup ? owner : "")
+  const linked = isGroup && group.data?.github ? { ...group.data, github: group.data.github } : undefined
 
   useEffect(() => {
     if (open && !owner && owners.length > 0) {
@@ -50,7 +55,8 @@ export function NewProjectDialog({
     if (!next) {
       setOwner("")
       setName("")
-      setRepo("")
+      setRepo(emptyRepoDraft)
+      setRepoNamed(false)
       create.reset()
     }
     onOpenChange(next)
@@ -64,10 +70,11 @@ export function NewProjectDialog({
           onSubmit={(e) => {
             e.preventDefault()
             create.mutate(
-              { owner, name, repoURL: repo.trim() },
+              { owner, name, repo: linked ? repoChoice(repo) : undefined },
               {
                 onSuccess: (p) => {
-                  toast.success(`Created ${p.owner}/${p.name}`)
+                  if (p.warning) toast.warning(p.warning, { duration: 15_000 })
+                  else toast.success(`Created ${p.owner}/${p.name}`, { description: p.github_repo && `Repository: ${p.github_repo}` })
                   close(false)
                   navigate(`/${p.owner}/${p.name}`)
                 },
@@ -103,28 +110,49 @@ export function NewProjectDialog({
                 autoFocus
                 placeholder="recipe-app"
                 value={name}
-                onChange={(e) => setName(e.target.value.toLowerCase())}
+                onChange={(e) => {
+                  const v = e.target.value.toLowerCase()
+                  setName(v)
+                  if (!repoNamed) setRepo((r) => ({ ...r, name: v }))
+                }}
               />
             </div>
           </div>
-          <div className="grid gap-2">
-            <Label htmlFor="project-repo">Repository</Label>
-            <Input
-              id="project-repo"
-              placeholder="https://github.com/weekend-hackers/recipe-app"
-              value={repo}
-              onChange={(e) => setRepo(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              Optional for now. Runners will get access through the jove GitHub App.
-            </p>
-          </div>
+          {isGroup && (
+            <div className="grid gap-2">
+              <Label>Repository</Label>
+              {linked ? (
+                <RepoPicker
+                  group={linked}
+                  draft={repo}
+                  allowNone
+                  onChange={(d) => {
+                    if (d.name !== repo.name) setRepoNamed(true)
+                    setRepo(d)
+                  }}
+                />
+              ) : group.data ? (
+                <p className="text-xs text-muted-foreground">
+                  {group.data.role === "owner" ? (
+                    <>
+                      <Link to={`/${owner}?settings=github`} onClick={() => close(false)} className="text-foreground underline-offset-2 hover:underline">
+                        Connect {owner} to GitHub
+                      </Link>{" "}
+                      to create or connect its repository. You can add it to this project afterwards.
+                    </>
+                  ) : (
+                    `${owner} isn't connected to GitHub yet. An owner can connect it; you can add the repository afterwards.`
+                  )}
+                </p>
+              ) : null}
+            </div>
+          )}
           {create.error && <p className="text-sm text-destructive">{create.error.message}</p>}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => close(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!owner || !NAME.test(name) || create.isPending}>
+            <Button type="submit" disabled={!owner || !NAME.test(name) || (linked && !repoDraftReady(repo)) || create.isPending}>
               {create.isPending ? "Creating…" : "Create project"}
             </Button>
           </DialogFooter>

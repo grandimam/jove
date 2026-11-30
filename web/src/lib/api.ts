@@ -1,12 +1,16 @@
 import type {
   AuthStatus,
   CreateTaskRequest,
+  GitHubAccount,
   Group,
   GroupCard,
   Insights,
   Me,
+  Member,
   Person,
   Project,
+  Repo,
+  RepoChoice,
   Runner,
   SetupManifest,
   Task,
@@ -62,6 +66,7 @@ export const api = {
   me: () => request<Me>("GET", "/v1/me"),
   groups: () => request<Group[]>("GET", "/v1/groups"),
   group: (handle: string) => request<Group>("GET", `/v1/groups/${enc(handle)}`),
+  groupMembers: (handle: string) => request<Member[]>("GET", `/v1/groups/${enc(handle)}/members`),
   updateGroup: (handle: string, patch: { description?: string; visibility?: "public" | "private"; display_name?: string }) =>
     request<Group>("PATCH", `/v1/groups/${enc(handle)}`, patch),
   joinGroup: (handle: string) => request<Group>("POST", `/v1/groups/${enc(handle)}/join`),
@@ -72,8 +77,14 @@ export const api = {
   createGroup: (handle: string, displayName?: string) =>
     request<Group>("POST", "/v1/groups", { handle, display_name: displayName || undefined }),
   projects: (owner?: string) => request<Project[]>("GET", owner ? `/v1/projects?owner=${enc(owner)}` : "/v1/projects"),
-  createProject: (owner: string, name: string, repoURL?: string) =>
-    request<Project>("POST", "/v1/projects", { owner, name, repo_url: repoURL || undefined }),
+  createProject: (owner: string, name: string, repo?: RepoChoice) => request<Project>("POST", "/v1/projects", { owner, name, repo }),
+  setProjectRepo: (owner: string, project: string, repo: RepoChoice) =>
+    request<Project>("PUT", `/v1/projects/${enc(owner)}/${enc(project)}/repo`, repo),
+  installations: () => request<GitHubAccount[]>("GET", "/v1/github/installations"),
+  linkGitHub: (group: string, installationID: number) =>
+    request<Group>("PUT", `/v1/groups/${enc(group)}/github`, { installation_id: installationID }),
+  unlinkGitHub: (group: string) => request<void>("DELETE", `/v1/groups/${enc(group)}/github`),
+  groupRepos: (group: string) => request<Repo[]>("GET", `/v1/groups/${enc(group)}/github/repos`),
   tasks: (owner: string, project: string) => request<Task[]>("GET", `${projectPath(owner, project)}/tasks`),
   task: (owner: string, project: string, n: number) =>
     request<TaskDetail>("GET", `${projectPath(owner, project)}/tasks/${n}`),
