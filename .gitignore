@@ -1,0 +1,6 @@
+/bin/
+*.db
+*.db-shm
+*.db-wal
+/web/node_modules/
+/internal/web/dist/app/
