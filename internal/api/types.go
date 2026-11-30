@@ -1,0 +1,288 @@
+// Package api defines the JSON types exchanged between the jove server and
+// its clients (the CLI today; runners and the web board later).
+package api
+
+import (
+	"strconv"
+	"time"
+)
+
+// Task statuses. A task moves queued → running → review → done; it can also
+// end failed or canceled.
+const (
+	StatusQueued   = "queued"
+	StatusRunning  = "running"
+	StatusReview   = "review"
+	StatusDone     = "done"
+	StatusFailed   = "failed"
+	StatusCanceled = "canceled"
+)
+
+var Statuses = []string{StatusQueued, StatusRunning, StatusReview, StatusDone, StatusFailed, StatusCanceled}
+
+const (
+	PriorityLow    = "low"
+	PriorityNormal = "normal"
+	PriorityHigh   = "high"
+)
+
+var Priorities = []string{PriorityLow, PriorityNormal, PriorityHigh}
+
+// Attempt outcomes. Each claim of a task by a runner is one attempt.
+const (
+	OutcomeRunning   = "running"
+	OutcomeSucceeded = "succeeded"
+	OutcomeFailed    = "failed"
+	OutcomeExpired   = "expired"  // the runner stopped heartbeating
+	OutcomeReleased  = "released" // the runner handed the task back
+	OutcomeCanceled  = "canceled" // someone canceled the task mid-run
+)
+
+// Group roles, from most to least privileged.
+const (
+	RoleOwner       = "owner"
+	RoleMaintainer  = "maintainer"
+	RoleMember      = "member"
+	RoleContributor = "contributor" // runs tasks, can't add them
+	RoleRequester   = "requester"   // adds tasks, doesn't run them
+)
+
+// Me is the person making the request.
+type Me struct {
+	Handle      string `json:"handle"`
+	DisplayName string `json:"display_name,omitempty"`
+	GitHubLogin string `json:"github_login,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+}
+
+type Group struct {
+	Handle      string    `json:"handle"`
+	DisplayName string    `json:"display_name,omitempty"`
+	Visibility  string    `json:"visibility"`
+	JoinPolicy  string    `json:"join_policy"`
+	Role         string    `json:"role"`          // the caller's role in the group
+	PrimaryOwner string    `json:"primary_owner"` // who created it, unless they handed it on
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Project struct {
+	Owner     string    `json:"owner"`
+	Name      string    `json:"name"`
+	RepoURL   string    `json:"repo_url,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Ref returns "owner/name".
+func (p Project) Ref() string { return p.Owner + "/" + p.Name }
+
+type Task struct {
+	Project   string    `json:"project"` // "owner/name"
+	Number    int64     `json:"number"`
+	Title     string    `json:"title"`
+	Spec      string    `json:"spec,omitempty"` // omitted from task lists
+	Tags      []string  `json:"tags"`
+	Priority  string    `json:"priority"`
+	Status    string    `json:"status"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Runner    string    `json:"runner,omitempty"` // "user/runner" while running
+	Attempts  int       `json:"attempts"`
+}
+
+// Ref returns "owner/name#number".
+func (t Task) Ref() string { return t.Project + "#" + strconv.FormatInt(t.Number, 10) }
+
+type Event struct {
+	At     time.Time `json:"at"`
+	Actor  string    `json:"actor"`            // "" when jove itself acted
+	Runner string    `json:"runner,omitempty"` // "user/runner" for runner actions
+	Kind   string    `json:"kind"`
+}
+
+type Attempt struct {
+	Number    int        `json:"number"`
+	Runner    string     `json:"runner"`
+	Outcome   string     `json:"outcome"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	Summary   string     `json:"summary,omitempty"`
+	PRURL     string     `json:"pr_url,omitempty"`
+	Error     string     `json:"error,omitempty"`
+}
+
+type TaskDetail struct {
+	Task
+	AttemptLog []Attempt `json:"attempt_log"`
+	History    []Event   `json:"history"`
+}
+
+type Runner struct {
+	Name       string     `json:"name"` // "user/runner"
+	Agent      string     `json:"agent"`
+	Projects   []string   `json:"projects,omitempty"` // only shown to the runner's owner
+	Online     bool       `json:"online"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	Current    string     `json:"current,omitempty"` // task ref it's working on
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type RegisterRunnerRequest struct {
+	Name     string   `json:"name"`
+	Agent    string   `json:"agent"`
+	Projects []string `json:"projects"` // "owner/name"
+}
+
+type RegisterRunnerResponse struct {
+	Runner Runner `json:"runner"`
+	Token  string `json:"token"` // shown once; the server keeps only a hash
+}
+
+// Insights summarizes a group's (or one project's) work over a time range.
+type Insights struct {
+	From     time.Time      `json:"from"`
+	To       time.Time      `json:"to"`
+	Days     int            `json:"days"`
+	Totals   InsightTotals  `json:"totals"`
+	People   []PersonStats  `json:"people"`
+	Runners  []RunnerStats  `json:"runners"`
+	Projects []ProjectStats `json:"projects"`
+	Daily    []DayStats     `json:"daily"`
+}
+
+type InsightTotals struct {
+	Created         int   `json:"created"`
+	Claimed         int   `json:"claimed"`   // attempts started
+	Completed       int   `json:"completed"` // attempts that succeeded
+	Failed          int   `json:"failed"`
+	Expired         int   `json:"expired"`
+	Released        int   `json:"released"`
+	OpenNow         int   `json:"open_now"` // queued, running or in review right now
+	Runners         int   `json:"runners"`  // runners serving these projects
+	RunnersOnline   int   `json:"runners_online"`
+	AgentTimeMS     int64 `json:"agent_time_ms"`     // time runners spent on attempts
+	AvgCompletionMS int64 `json:"avg_completion_ms"` // mean length of a successful attempt
+	AvgWaitMS       int64 `json:"avg_wait_ms"`       // mean time from queued to first pickup
+}
+
+// PersonStats is one member's contribution: the work their runners did and
+// the tasks they asked for.
+type PersonStats struct {
+	Handle      string `json:"handle"`
+	Runners     int    `json:"runners"`
+	Claimed     int    `json:"claimed"`
+	Completed   int    `json:"completed"`
+	Failed      int    `json:"failed"`
+	Expired     int    `json:"expired"`
+	Released    int    `json:"released"`
+	AgentTimeMS int64  `json:"agent_time_ms"`
+	Requested   int    `json:"requested"`
+}
+
+type RunnerStats struct {
+	Name        string     `json:"name"`
+	Agent       string     `json:"agent"`
+	Online      bool       `json:"online"`
+	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
+	Claimed     int        `json:"claimed"`
+	Completed   int        `json:"completed"`
+	Failed      int        `json:"failed"`
+	Expired     int        `json:"expired"`
+	Released    int        `json:"released"`
+	Running     int        `json:"running"`
+	AgentTimeMS int64      `json:"agent_time_ms"`
+}
+
+type ProjectStats struct {
+	Project   string `json:"project"`
+	Created   int    `json:"created"`
+	Completed int    `json:"completed"`
+	Failed    int    `json:"failed"`
+	Open      int    `json:"open"`
+}
+
+type DayStats struct {
+	Day       string `json:"day"` // YYYY-MM-DD in the requested time zone
+	Created   int    `json:"created"`
+	Completed int    `json:"completed"`
+	Failed    int    `json:"failed"`
+}
+
+// Claim is a task handed to a runner. The runner must heartbeat at least
+// every HeartbeatEveryMS or lose the task when the lease runs out.
+type Claim struct {
+	AttemptID        int64     `json:"attempt_id"`
+	Attempt          int       `json:"attempt"` // 1 for the first try
+	Task             Task      `json:"task"`
+	LeaseExpiresAt   time.Time `json:"lease_expires_at"`
+	LeaseMS          int64     `json:"lease_ms"`
+	HeartbeatEveryMS int64     `json:"heartbeat_every_ms"`
+}
+
+type Lease struct {
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type CompleteRequest struct {
+	Summary string `json:"summary,omitempty"`
+	PRURL   string `json:"pr_url,omitempty"` // sends the task to review
+}
+
+type FailRequest struct {
+	Error string `json:"error"`
+}
+
+type ReleaseRequest struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+type CreateGroupRequest struct {
+	Handle      string `json:"handle"`
+	DisplayName string `json:"display_name,omitempty"`
+}
+
+type CreateProjectRequest struct {
+	Owner   string `json:"owner"`
+	Name    string `json:"name"`
+	RepoURL string `json:"repo_url,omitempty"`
+}
+
+type CreateTaskRequest struct {
+	Title    string   `json:"title"`
+	Spec     string   `json:"spec,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+	Priority string   `json:"priority,omitempty"` // defaults to normal
+}
+
+type Health struct {
+	Status  string `json:"status"`
+	Version string `json:"version"`
+}
+
+// AccessTokenHeader carries the server's shared access token, a stopgap that
+// keeps a public server private until sign-in exists.
+const AccessTokenHeader = "Jove-Access-Token"
+
+// ErrorResponse is the body of every non-2xx response.
+type ErrorResponse struct {
+	Error Error `json:"error"`
+}
+
+type Error struct {
+	Code    string `json:"code"` // see the Code* constants
+	Message string `json:"message"`
+}
+
+// Error codes.
+const (
+	CodeNotFound     = "not_found"
+	CodeConflict     = "conflict"
+	CodeInvalid      = "invalid"
+	CodeForbidden    = "forbidden"
+	CodeUnauthorized = "unauthorized"  // bad runner token
+	CodeAccessDenied = "access_denied" // missing or wrong server access token
+	CodeBadRequest   = "bad_request"
+	CodeInternal     = "internal"
+	CodeLeaseLost    = "lease_lost" // the runner no longer holds the task
+	CodeCanceled     = "canceled"   // the task was canceled while running
+)
