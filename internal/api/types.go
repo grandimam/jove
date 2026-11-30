@@ -38,6 +38,58 @@ const (
 	OutcomeCanceled  = "canceled" // someone canceled the task mid-run
 )
 
+// AuthStatus tells the web app what to show: setup, sign-in, or the app.
+type AuthStatus struct {
+	Configured bool   `json:"configured"` // a GitHub App is connected
+	SignedIn   bool   `json:"signed_in"`
+	Dev        bool   `json:"dev"` // local dev mode: everyone is one user
+	AppSlug    string `json:"app_slug,omitempty"`
+	AppURL     string `json:"app_url,omitempty"`
+	InstallURL string `json:"install_url,omitempty"`
+}
+
+type SetupVerifyRequest struct {
+	Code string `json:"code"`
+}
+
+type SetupManifestRequest struct {
+	Name string `json:"name"`          // the GitHub App's name; unique across GitHub
+	Org  string `json:"org,omitempty"` // create it under this organization
+}
+
+// SetupManifest is a form for the browser to post to GitHub.
+type SetupManifest struct {
+	Action   string `json:"action"`
+	Manifest string `json:"manifest"`
+}
+
+// DeviceStart begins `jove login`.
+type DeviceStart struct {
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	ExpiresIn               int    `json:"expires_in"` // seconds
+	Interval                int    `json:"interval"`   // seconds between polls
+}
+
+type DeviceStartRequest struct {
+	Client string `json:"client"` // e.g. "jove CLI on aisha-macbook"
+}
+
+type DeviceTokenRequest struct {
+	DeviceCode string `json:"device_code"`
+}
+
+type DeviceToken struct {
+	Token  string `json:"token"`
+	Handle string `json:"handle"`
+}
+
+type DeviceInfo struct {
+	Client string `json:"client"`
+}
+
 // Group roles, from most to least privileged.
 const (
 	RoleOwner       = "owner"
@@ -56,13 +108,13 @@ type Me struct {
 }
 
 type Group struct {
-	Handle      string    `json:"handle"`
-	DisplayName string    `json:"display_name,omitempty"`
-	Visibility  string    `json:"visibility"`
-	JoinPolicy  string    `json:"join_policy"`
+	Handle       string    `json:"handle"`
+	DisplayName  string    `json:"display_name,omitempty"`
+	Visibility   string    `json:"visibility"`
+	JoinPolicy   string    `json:"join_policy"`
 	Role         string    `json:"role"`          // the caller's role in the group
 	PrimaryOwner string    `json:"primary_owner"` // who created it, unless they handed it on
-	CreatedAt   time.Time `json:"created_at"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type Project struct {
@@ -259,9 +311,9 @@ type Health struct {
 	Version string `json:"version"`
 }
 
-// AccessTokenHeader carries the server's shared access token, a stopgap that
-// keeps a public server private until sign-in exists.
-const AccessTokenHeader = "Jove-Access-Token"
+// ClientHeader must accompany state-changing requests made with a session
+// cookie. Browsers can't add it to cross-site requests, so it stops CSRF.
+const ClientHeader = "X-Jove-Client"
 
 // ErrorResponse is the body of every non-2xx response.
 type ErrorResponse struct {
@@ -275,14 +327,15 @@ type Error struct {
 
 // Error codes.
 const (
-	CodeNotFound     = "not_found"
-	CodeConflict     = "conflict"
-	CodeInvalid      = "invalid"
-	CodeForbidden    = "forbidden"
-	CodeUnauthorized = "unauthorized"  // bad runner token
-	CodeAccessDenied = "access_denied" // missing or wrong server access token
-	CodeBadRequest   = "bad_request"
-	CodeInternal     = "internal"
-	CodeLeaseLost    = "lease_lost" // the runner no longer holds the task
-	CodeCanceled     = "canceled"   // the task was canceled while running
+	CodeNotFound       = "not_found"
+	CodeConflict       = "conflict"
+	CodeInvalid        = "invalid"
+	CodeForbidden      = "forbidden"
+	CodeUnauthorized   = "unauthorized"          // bad runner token
+	CodeSignInRequired = "signin_required"       // no session or CLI token
+	CodePending        = "authorization_pending" // `jove login` not approved yet
+	CodeBadRequest     = "bad_request"
+	CodeInternal       = "internal"
+	CodeLeaseLost      = "lease_lost" // the runner no longer holds the task
+	CodeCanceled       = "canceled"   // the task was canceled while running
 )

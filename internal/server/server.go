@@ -3,7 +3,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -14,7 +13,9 @@ import (
 	"time"
 
 	"jove.run/jove/internal/api"
+	"jove.run/jove/internal/github"
 	"jove.run/jove/internal/naming"
+	"jove.run/jove/internal/secrets"
 	"jove.run/jove/internal/store"
 )
 
@@ -22,15 +23,23 @@ const maxBodyBytes = 1 << 20
 
 // Config configures a Server. Zero durations and counts get defaults.
 type Config struct {
-	Store *store.Store
-	// Until sign-in exists, every request from a person acts as DevUser, so
-	// the server must only listen where its users are trusted.
-	DevUser store.User
+	Store   *store.Store
 	Version string
 	Log     *slog.Logger
-	// AccessToken, if set, must accompany every API call (except health) in
-	// the Jove-Access-Token header. A stopgap until sign-in exists.
-	AccessToken string
+
+	// PublicURL is where people reach this server, e.g. https://jove.run.
+	// GitHub sends sign-ins back to it.
+	PublicURL string
+	// Secrets encrypts what's kept at rest. Without it, GitHub sign-in and
+	// setup are off.
+	Secrets *secrets.Box
+	// GitHub is the client for github.com; tests point it at a fake.
+	GitHub *github.Client
+
+	// DevUser, if set, is who every request without credentials acts as:
+	// local development without GitHub. Never set it on a public server.
+	DevUser store.User
+
 	// Web serves the browser UI; nil serves none.
 	Web http.Handler
 
@@ -43,8 +52,16 @@ type Server struct {
 	cfg     Config
 	store   *store.Store
 	log     *slog.Logger
+	gh      *github.Client
 	handler http.Handler
 	hub     hub
+
+	appMu sync.RWMutex
+	app   *github.App // nil until GitHub is connected
+
+	setupMu       sync.Mutex
+	setupSessions map[string]time.Time // setup cookie → expiry
+	setupStates   map[string]time.Time // manifest state → expiry
 
 	stopOnce sync.Once
 	stopping chan struct{} // closed by Stop; ends held polls
@@ -63,12 +80,39 @@ func New(cfg Config) *Server {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	if cfg.GitHub == nil {
+		cfg.GitHub = github.New()
+	}
+	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
 	// Busy runners heartbeat every Lease/3; allow two missed beats.
 	cfg.Store.SetOnlineWindow(max(2*cfg.Lease/3, 5*time.Second))
-	s := &Server{cfg: cfg, store: cfg.Store, log: cfg.Log, stopping: make(chan struct{})}
+	s := &Server{
+		cfg: cfg, store: cfg.Store, log: cfg.Log, gh: cfg.GitHub,
+		setupSessions: map[string]time.Time{}, setupStates: map[string]time.Time{},
+		stopping: make(chan struct{}),
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("GET /v1/me", s.me)
+
+	// Sign-in, setup and `jove login`.
+	mux.HandleFunc("GET /v1/auth/status", s.authStatus)
+	mux.HandleFunc("GET /auth/github/login", s.githubLogin)
+	mux.HandleFunc("GET /auth/github/callback", s.githubCallback)
+	mux.HandleFunc("POST /auth/logout", s.logout)
+	mux.HandleFunc("POST /v1/setup/verify", s.setupVerify)
+	mux.HandleFunc("POST /v1/setup/manifest", s.setupManifest)
+	mux.HandleFunc("GET /setup/github/created", s.setupCreated)
+	mux.HandleFunc("POST /webhooks/github", s.webhook)
+	mux.HandleFunc("GET /github/installed", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/?installed=1", http.StatusFound)
+	})
+	mux.HandleFunc("POST /v1/auth/device", s.deviceStart)
+	mux.HandleFunc("POST /v1/auth/device/token", s.deviceToken)
+	mux.HandleFunc("GET /v1/auth/device/{code}", s.deviceInfo)
+	mux.HandleFunc("POST /v1/auth/device/{code}/approve", s.deviceDecide(true))
+	mux.HandleFunc("POST /v1/auth/device/{code}/deny", s.deviceDecide(false))
+	mux.HandleFunc("DELETE /v1/auth/token", s.revokeToken)
 	mux.HandleFunc("POST /v1/groups", s.createGroup)
 	mux.HandleFunc("GET /v1/groups", s.listGroups)
 	mux.HandleFunc("POST /v1/projects", s.createProject)
@@ -103,26 +147,8 @@ func New(cfg Config) *Server {
 		cfg.Web.ServeHTTP(w, r)
 	})
 
-	s.handler = s.logRequests(s.requireAccess(mux))
+	s.handler = s.logRequests(s.authenticate(mux))
 	return s
-}
-
-// requireAccess enforces the shared access token on API calls. The web
-// page's own files stay public; the page asks for the token.
-func (s *Server) requireAccess(next http.Handler) http.Handler {
-	if s.cfg.AccessToken == "" {
-		return next
-	}
-	want := []byte(s.cfg.AccessToken)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/v1/health" &&
-			subtle.ConstantTimeCompare([]byte(r.Header.Get(api.AccessTokenHeader)), want) != 1 {
-			s.replyError(w, http.StatusUnauthorized, api.CodeAccessDenied,
-				"this server needs an access token: pass --access-token or set JOVE_ACCESS_TOKEN")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
@@ -160,15 +186,8 @@ func (s *Server) Run(ctx context.Context) {
 // Pass it to http.Server.RegisterOnShutdown.
 func (s *Server) Stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
-// actor is who's making the request. Token auth replaces this in milestone 3.
-func (s *Server) actor(*http.Request) store.User { return s.cfg.DevUser }
-
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, http.StatusOK, api.Health{Status: "ok", Version: s.cfg.Version})
-}
-
-func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	s.reply(w, http.StatusOK, api.Me{Handle: s.actor(r).Handle})
 }
 
 func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
@@ -461,6 +480,8 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request, status int, v a
 		s.replyError(w, http.StatusForbidden, api.CodeForbidden, err.Error())
 	case errors.Is(err, store.ErrUnauthorized):
 		s.replyError(w, http.StatusUnauthorized, api.CodeUnauthorized, err.Error())
+	case errors.Is(err, store.ErrPending):
+		s.replyError(w, http.StatusBadRequest, api.CodePending, err.Error())
 	case r.Context().Err() != nil:
 		// The client went away mid-request; nothing to tell it.
 	default:

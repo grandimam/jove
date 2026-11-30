@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +37,9 @@ func newCLI(t *testing.T) *cli {
 		t.Fatal(err)
 	}
 	api := server.New(server.Config{Store: st, DevUser: dev, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // never touch the real ~/.config
+	t.Setenv("JOVE_SERVER", "")
+	t.Setenv("JOVE_TOKEN", "")
 	go api.Run(ctx)
 	srv := httptest.NewServer(api)
 	t.Cleanup(srv.Close)
@@ -180,4 +185,72 @@ func TestBoardOverflowAndTruncation(t *testing.T) {
 			t.Errorf("line is %d wide: %q", n, line)
 		}
 	}
+}
+
+func TestLogin(t *testing.T) {
+	c := newCLI(t)
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		root := NewRoot()
+		root.SetOut(out)
+		root.SetErr(out)
+		root.SetArgs([]string{"--server", c.url, "login", "--no-browser"})
+		done <- root.ExecuteContext(context.Background())
+	}()
+
+	var code string
+	for deadline := time.Now().Add(5 * time.Second); code == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, after, ok := strings.Cut(out.String(), "code: "); ok {
+			code = strings.TrimSpace(strings.SplitN(after, "\n", 2)[0])
+		}
+	}
+	if code == "" {
+		t.Fatalf("login never printed a code:\n%s", out)
+	}
+	// In dev mode, approving acts as the dev user.
+	resp, err := http.Post(c.url+"/v1/auth/device/"+code+"/approve", "application/json", nil)
+	if err != nil || resp.StatusCode != 204 {
+		t.Fatalf("approve: %v %v", resp, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("login: %v\n%s", err, out)
+	}
+	contains(t, out.String(), "Open this page", "/activate", "✓ Signed in to "+c.url+" as dev")
+
+	cfg, err := loadConfig()
+	if err != nil || !strings.HasPrefix(cfg.Token, "jt_") || cfg.Server != c.url {
+		t.Fatalf("saved config = %+v, %v", cfg, err)
+	}
+	// Later commands find the server and token without flags.
+	root := NewRoot()
+	var whoami bytes.Buffer
+	root.SetOut(&whoami)
+	root.SetArgs([]string{"whoami"})
+	if err := root.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, whoami.String(), "dev on "+c.url)
+
+	contains(t, c.ok("logout"), "✓ Signed out of "+c.url)
+	if cfg, _ := loadConfig(); cfg.Token != "" {
+		t.Fatalf("token kept after logout: %+v", cfg)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

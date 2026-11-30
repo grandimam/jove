@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"jove.run/jove/internal/api"
 	"jove.run/jove/internal/client"
 	"jove.run/jove/internal/naming"
 )
@@ -20,7 +21,9 @@ import (
 // Version is set at build time with -ldflags "-X jove.run/jove/internal/cli.Version=...".
 var Version = "dev"
 
-const defaultServer = "http://localhost:7070"
+// DefaultServer is used when neither --server, JOVE_SERVER nor a saved
+// login says otherwise. Release builds set it to https://jove.run.
+var DefaultServer = "http://localhost:7070"
 
 // Main runs the CLI and returns the process exit code.
 func Main() int {
@@ -36,18 +39,39 @@ func describe(err error) string {
 	if errors.As(err, &unreachable) {
 		return fmt.Sprintf("can't reach the jove server at %s\n  Start one with `jove server`, or point --server / JOVE_SERVER at a running one.", unreachable.Server)
 	}
+	if client.HasCode(err, api.CodeSignInRequired) {
+		return err.Error() + "\n  Run `jove login` to sign in from this machine."
+	}
 	return err.Error()
 }
 
 // globals holds flags shared by every command that talks to a server.
 type globals struct {
-	server      string
-	accessToken string
-	json        bool
+	server string
+	json   bool
 }
 
+// client talks to the chosen server as the signed-in person: JOVE_TOKEN if
+// set, else the token `jove login` saved for this server.
 func (g *globals) client() *client.Client {
-	return client.New(g.server).WithAccessToken(g.accessToken)
+	token := os.Getenv("JOVE_TOKEN")
+	if token == "" {
+		if cfg, err := loadConfig(); err == nil && sameServer(cfg.Server, g.server) {
+			token = cfg.Token
+		}
+	}
+	return client.New(g.server).WithToken(token)
+}
+
+// defaultServerURL is JOVE_SERVER, else the server you last signed in to.
+func defaultServerURL() string {
+	if v := os.Getenv("JOVE_SERVER"); v != "" {
+		return v
+	}
+	if cfg, err := loadConfig(); err == nil && cfg.Server != "" {
+		return cfg.Server
+	}
+	return DefaultServer
 }
 
 // print writes v as JSON when --json is set, and calls text otherwise.
@@ -74,11 +98,13 @@ Pool the work, never the credentials.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.PersistentFlags().StringVar(&g.server, "server", envOr("JOVE_SERVER", defaultServer), "jove server URL (env JOVE_SERVER)")
-	root.PersistentFlags().StringVar(&g.accessToken, "access-token", os.Getenv("JOVE_ACCESS_TOKEN"), "the server's access token (env JOVE_ACCESS_TOKEN)")
+	root.PersistentFlags().StringVar(&g.server, "server", defaultServerURL(), "jove server URL (env JOVE_SERVER; defaults to where you last signed in)")
 	root.PersistentFlags().BoolVar(&g.json, "json", false, "print JSON instead of text")
 	root.AddCommand(
-		serverCmd(g),
+		loginCmd(g),
+		logoutCmd(g),
+		whoamiCmd(g),
+		serverCmd(),
 		groupCmd(g),
 		projectCmd(g),
 		taskCmd(g),

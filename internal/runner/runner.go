@@ -49,7 +49,7 @@ func Run(ctx context.Context, cfg Config) error {
 		switch {
 		case ctx.Err() != nil:
 			return nil
-		case client.HasCode(err, api.CodeAccessDenied):
+		case client.HasCode(err, api.CodeSignInRequired):
 			return err
 		case isUnauthorized(err):
 			return ErrReplaced

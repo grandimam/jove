@@ -21,27 +21,20 @@ import (
 const defaultTimeout = 30 * time.Second
 
 type Client struct {
-	base   string
-	token  string // runner token
-	access string // server access token
-	http   *http.Client
+	base  string
+	token string // sent as a bearer token: a CLI token (jt_) or a runner token (jr_)
+	http  *http.Client
 }
 
 func New(baseURL string) *Client {
 	return &Client{base: strings.TrimRight(baseURL, "/"), http: &http.Client{}}
 }
 
-// WithToken returns a client that authenticates as a runner.
+// WithToken returns a client that authenticates with token: a CLI token
+// from `jove login`, or a runner's own token.
 func (c *Client) WithToken(token string) *Client {
 	cp := *c
 	cp.token = token
-	return &cp
-}
-
-// WithAccessToken returns a client that sends the server's access token.
-func (c *Client) WithAccessToken(token string) *Client {
-	cp := *c
-	cp.access = token
 	return &cp
 }
 
@@ -83,6 +76,24 @@ func (c *Client) Health(ctx context.Context) (api.Health, error) {
 func (c *Client) Me(ctx context.Context) (api.Me, error) {
 	var m api.Me
 	return m, c.do(ctx, http.MethodGet, "/v1/me", nil, &m)
+}
+
+// StartLogin begins `jove login`.
+func (c *Client) StartLogin(ctx context.Context, clientName string) (api.DeviceStart, error) {
+	var d api.DeviceStart
+	return d, c.do(ctx, http.MethodPost, "/v1/auth/device", api.DeviceStartRequest{Client: clientName}, &d)
+}
+
+// FinishLogin polls for the token once the login is approved. Until then it
+// returns an *Error with Code api.CodePending.
+func (c *Client) FinishLogin(ctx context.Context, deviceCode string) (api.DeviceToken, error) {
+	var t api.DeviceToken
+	return t, c.do(ctx, http.MethodPost, "/v1/auth/device/token", api.DeviceTokenRequest{DeviceCode: deviceCode}, &t)
+}
+
+// Logout signs out the client's CLI token.
+func (c *Client) Logout(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, "/v1/auth/token", nil, nil)
 }
 
 func (c *Client) CreateGroup(ctx context.Context, req api.CreateGroupRequest) (api.Group, error) {
@@ -241,9 +252,7 @@ func (c *Client) send(ctx context.Context, method, path string, in, out any) (in
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	if c.access != "" {
-		req.Header.Set(api.AccessTokenHeader, c.access)
-	}
+
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return 0, &UnreachableError{Server: c.base, Err: err}
