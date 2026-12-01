@@ -77,11 +77,21 @@ signed in with GitHub, and this machine gets its own token. It's kept in
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "Open this page and enter the code:\n\n    %s\n    code: %s\n\n", d.VerificationURI, d.UserCode)
+			// With --json, a program such as the desktop app reads two lines:
+			// where to approve the code, then who signed in. The device code
+			// itself, which claims the token, stays in this process.
+			enc := json.NewEncoder(out)
+			if g.json {
+				enc.Encode(loginPending{VerificationURI: d.VerificationURI, VerificationURIComplete: d.VerificationURIComplete, UserCode: d.UserCode, ExpiresIn: d.ExpiresIn})
+			} else {
+				fmt.Fprintf(out, "Open this page and enter the code:\n\n    %s\n    code: %s\n\n", d.VerificationURI, d.UserCode)
+			}
 			if !noBrowser && os.Getenv("JOVE_NO_BROWSER") == "" {
 				openBrowser(d.VerificationURIComplete)
 			}
-			fmt.Fprintln(out, "Waiting for approval…")
+			if !g.json {
+				fmt.Fprintln(out, "Waiting for approval…")
+			}
 
 			tok, err := pollLogin(cmd.Context(), c, d)
 			if err != nil {
@@ -90,12 +100,28 @@ signed in with GitHub, and this machine gets its own token. It's kept in
 			if err := saveConfig(config{Server: g.server, Token: tok.Token, Handle: tok.Handle}); err != nil {
 				return fmt.Errorf("saving your sign-in: %w", err)
 			}
+			if g.json {
+				return enc.Encode(loginDone{Server: g.server, Handle: tok.Handle})
+			}
 			fmt.Fprintf(out, "✓ Signed in to %s as %s\n", g.server, tok.Handle)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "don't try to open the browser")
 	return cmd
+}
+
+// loginPending and loginDone are what `jove login --json` prints.
+type loginPending struct {
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	UserCode                string `json:"user_code"`
+	ExpiresIn               int    `json:"expires_in"`
+}
+
+type loginDone struct {
+	Server string `json:"server"`
+	Handle string `json:"handle"`
 }
 
 func pollLogin(ctx context.Context, c *client.Client, d api.DeviceStart) (api.DeviceToken, error) {

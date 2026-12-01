@@ -239,6 +239,48 @@ func TestLogin(t *testing.T) {
 	}
 }
 
+// With --json, login prints where to approve the code and then who signed
+// in, one JSON object per line, for the desktop app to read.
+func TestLoginJSON(t *testing.T) {
+	c := newCLI(t)
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		root := NewRoot()
+		root.SetOut(out)
+		root.SetErr(out)
+		root.SetArgs([]string{"--server", c.url, "--json", "login", "--no-browser"})
+		done <- root.ExecuteContext(context.Background())
+	}()
+
+	var pending loginPending
+	for deadline := time.Now().Add(5 * time.Second); pending.UserCode == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if line, _, ok := strings.Cut(out.String(), "\n"); ok {
+			if err := json.Unmarshal([]byte(line), &pending); err != nil {
+				t.Fatalf("first line isn't JSON: %v\n%s", err, out)
+			}
+		}
+	}
+	if pending.UserCode == "" || !strings.HasSuffix(pending.VerificationURIComplete, "/activate?code="+pending.UserCode) {
+		t.Fatalf("pending = %+v\n%s", pending, out)
+	}
+	if strings.Contains(out.String(), "device_code") {
+		t.Fatalf("login printed the device code:\n%s", out)
+	}
+	resp, err := http.Post(c.url+"/v1/auth/device/"+pending.UserCode+"/approve", "application/json", nil)
+	if err != nil || resp.StatusCode != 204 {
+		t.Fatalf("approve: %v %v", resp, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("login: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var finished loginDone
+	if len(lines) != 2 || json.Unmarshal([]byte(lines[1]), &finished) != nil || finished != (loginDone{Server: c.url, Handle: "dev"}) {
+		t.Fatalf("output = %q", lines)
+	}
+}
+
 type lockedBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
