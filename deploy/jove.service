@@ -12,6 +12,10 @@ ExecStart=/usr/local/bin/jove server --addr 127.0.0.1:7070 --db /var/lib/jove/jo
 Restart=on-failure
 RestartSec=2
 StateDirectory=jove
+# The database and its key are for jove alone: nobody else on the host may
+# read the directory, and files jove creates are private to it.
+StateDirectoryMode=0700
+UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

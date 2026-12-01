@@ -73,13 +73,22 @@ More in [docs/design.md](docs/design.md).
 
 - **Sign in with GitHub**, with handles taken from your GitHub login. Whoever
   creates a group is its primary owner.
-- **Groups and projects**, with roles (owner, maintainer, member, contributor, requester).
-- **Tasks** with Markdown specs, tags and priorities, numbered per project (`recipe-app#42`).
-- **Runners** with live presence, leases, heartbeats and automatic requeue.
-  The agent is a stand-in that pretends to work while the sandbox is built.
-- **A web app**: board, list and task views that update live, and runner status at a glance.
-- **Insights** for every group and project: who picked up what, success rates,
-  time waiting in the queue, agent time and daily throughput.
+- **Groups and projects**, public or private, with roles (owner, maintainer,
+  member, contributor, requester), invite links, and Explore for public groups.
+- **Repositories through the jove GitHub App.** Link a group to a GitHub
+  account or organization, then create or connect each project's repository.
+- **Real agents.** Runners work with Claude Code, Codex or opencode, in a fresh
+  clone of the repository made with a read-only token that lasts an hour. By
+  default the agent may only edit files; `--trust-tasks` lets it run commands.
+- **Pull requests.** jove commits the agent's changes on its own branch and
+  opens the pull request; runners never get write access. Merging it marks the
+  task done.
+- **Review**: comments, approve, and request changes, which sends the task back
+  with the feedback for the next attempt.
+- **Fair scheduling**: requesters take turns, members cap their runners per day
+  to protect their subscription, and runners can take only tasks with their tags.
+- **A web app**: board, list and task views that update live, diffs and pull
+  requests on every task, profiles, and insights for every group and project.
 - **A CLI for everything**, with `--json` output for scripts and agents.
 - **One Go binary** with the web app embedded, backed by SQLite.
 
@@ -101,12 +110,14 @@ server. The script checks the download against the release's checksums.
 
 ## Use it
 
-Sign in at [jove.run](https://jove.run) with GitHub, create a group and a
-project, and queue some tasks. Then put your machine to work on them:
+Sign in at [jove.run](https://jove.run) with GitHub, create a group, connect
+it to GitHub in its settings, and create a project with a repository. Queue
+some tasks, then put your machine to work on them with the agent you already
+use (installed and signed in on that machine; jove never sees its login):
 
 ```sh
-jove login                                  # approve in the browser
-jove runner start -p weekend-hackers/recipe-app
+jove login                                                  # approve in the browser
+jove runner start -p weekend-hackers/recipe-app --agent claude   # or codex, opencode
 ```
 
 Everything in the web app works from the terminal too:
@@ -140,8 +151,10 @@ GitHub App and people can sign in. For local development without GitHub,
 | `jove task add <title>` | Queue a task (`--spec`, `--spec-file`, `--tag`, `--priority`) |
 | `jove task list` · `show` · `cancel` · `retry` | Inspect and manage tasks |
 | `jove board [owner/project]` | The board, in your terminal |
-| `jove runner start -p <owner/project>` | Work on tasks from this machine |
+| `jove runner start -p <owner/project> --agent <claude\|codex\|opencode>` | Work on tasks from this machine (`--trust-tasks`, `--tags`, `--max-tasks-per-day`, `--max-agent-time-per-day`) |
 | `jove runner list` | Your runners and what they're doing |
+| `jove task comment` · `approve` · `request-changes` | Review a task |
+| `jove group invite` · `members` · `role` · `remove` | Manage a group's people |
 
 Every command takes `--json`. `-p owner/project` (or `$JOVE_PROJECT`) picks the
 project and `--server` (or `$JOVE_SERVER`) picks the server. Tasks can be named
@@ -149,8 +162,10 @@ project and `--server` (or `$JOVE_SERVER`) picks the server. Tasks can be named
 
 ## Status
 
-Early and moving fast. Runners use a stand-in agent until the sandbox and the
-real agent adapters land (milestones 4 and 5).
+Early and moving fast. Real agents and pull requests work end to end. The
+sandbox that confines an agent to its task is built (`internal/sandbox`,
+[design](docs/sandbox.md)) but not yet switched on in the runner, so for now
+run real agents only on tasks from people you trust.
 
 ## Roadmap
 
@@ -160,10 +175,11 @@ real agent adapters land (milestones 4 and 5).
 | 2 | Runners: long-polling, leases, heartbeats, requeue | ✅ |
 | · | Web app (React, shadcn/ui) with insights | ✅ |
 | 3 | GitHub sign-in, handles, `jove login`, primary owners, a one-line installer | ✅ |
-| · | Invites, and public groups anyone can join and run tasks for | next |
-| 4 | A sandbox per task: a container that sees only the repo, with an outbound allowlist | |
-| 5 | Real agents (Claude Code, Codex) and pull requests through the jove GitHub App | |
-| 6 | Fair scheduling: round-robin by requester, caps, tags | |
+| · | Invites, roles, and public groups anyone can join and run tasks for | ✅ |
+| 4 | A sandbox per task: the agent sees only its clone, with an outbound allowlist | built; wiring into the runner next |
+| 5 | Real agents (Claude Code, Codex, opencode) and pull requests through the jove GitHub App | ✅ |
+| · | Review: comments, approve, request changes | ✅ |
+| 6 | Fair scheduling: turns between requesters, daily caps, tags | ✅ |
 | 7 | Scale: Postgres and more than one server | |
 
 ## Development
@@ -187,7 +203,8 @@ internal/naming/   handles, project names, owner/project#42
 internal/store/    SQLite schema, migrations, permissions, insights
 internal/server/   HTTP API, long-poll hub, lease sweeper
 internal/client/   typed API client
-internal/runner/   the runner loop; agents/ holds agent adapters
+internal/runner/   the runner loop, the clone, and collecting changes; agents/ holds agent adapters
+internal/sandbox/  confines an agent to its task (Seatbelt on macOS, bubblewrap on Linux)
 internal/web/      serves the built web app from inside the binary
 internal/github/   GitHub App setup, sign-in and webhooks
 internal/secrets/  encryption for secrets kept at rest
