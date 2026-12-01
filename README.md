@@ -18,6 +18,7 @@
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="macOS and Linux">
   <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex%20%7C%20opencode-8A2BE2" alt="Claude Code, Codex, opencode">
   <img src="https://img.shields.io/badge/status-early-orange" alt="Early status">
+  <a href="https://x.com/thegrandimam"><img src="https://img.shields.io/badge/follow-%40thegrandimam-black?logo=x" alt="Follow @thegrandimam on X"></a>
 </p>
 
 <p align="center">
@@ -27,7 +28,8 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#features">Features</a> ·
-  <a href="docs/design.md">Design</a>
+  <a href="docs/design.md">Design</a> ·
+  <a href="#who-built-it">Who built it</a>
 </p>
 
 <p align="center">
@@ -317,6 +319,20 @@ watch a first task's output for hosts the sandbox blocked.
 | · | Review: comments, approve, request changes | ✅ |
 | 6 | Fair scheduling: turns between requesters, daily caps, tags | ✅ |
 | 7 | Scale: Postgres and more than one server | |
+
+## Who built it
+
+jove is built and maintained by **Fauzan**, who works on autonomous software
+systems. It started from a simple observation: coding agents are now good
+enough to take real tasks, and most groups already pay for several that sit
+idle. What was missing was a fair way to share the work out while people stay
+in charge of what gets merged.
+
+Follow along, ask questions or share what you build with it:
+
+- Website: [grandimam.com](https://grandimam.com)
+- X: [@thegrandimam](https://x.com/thegrandimam)
+- GitHub: [@grandimam](https://github.com/grandimam)
 
 ## Development
 
