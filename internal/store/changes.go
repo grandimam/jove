@@ -3,26 +3,21 @@ package store
 import (
 	"encoding/base64"
 	"path"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"jove.run/jove/internal/api"
 )
 
-const (
-	maxPathLen = 4096
-	// maxDiffBytes is how much of an attempt's diff jove keeps for review.
-	// The pull request on GitHub always has all of it.
-	maxDiffBytes = 1 << 20
-)
+const maxPathLen = 4096
 
 // changes is an api.Changes that passed validation, with file contents
 // decoded.
 type changes struct {
-	baseSHA string
-	files   []changedFile
-	diff    string
+	baseSHA       string
+	files         []changedFile
+	diff          string // at most api.MaxDiffBytes of it
+	diffTruncated bool
 }
 
 type changedFile struct {
@@ -42,7 +37,8 @@ func validateChanges(c *api.Changes) (changes, error) {
 	if !isCommitSHA(c.BaseSHA) {
 		return changes{}, errorf(ErrInvalid, "base_sha %q should be the full 40-character SHA of the commit the runner cloned", c.BaseSHA)
 	}
-	out := changes{baseSHA: strings.ToLower(c.BaseSHA), diff: clipDiff(c.Diff)}
+	out := changes{baseSHA: strings.ToLower(c.BaseSHA)}
+	out.diff, out.diffTruncated = clipDiff(c.Diff)
 	seen := make(map[string]bool, len(c.Files))
 	total := 0
 	for i, f := range c.Files {
@@ -113,17 +109,19 @@ func isCommitSHA(s string) bool {
 	return true
 }
 
-// clipDiff keeps the first maxDiffBytes of a diff, cut at a line break.
-func clipDiff(d string) string {
-	if len(d) <= maxDiffBytes {
-		return d
+// clipDiff keeps at most the first api.MaxDiffBytes of a diff, cut at a
+// line break (or, for one enormous line, between characters), and reports
+// whether it cut anything.
+func clipDiff(d string) (string, bool) {
+	if len(d) <= api.MaxDiffBytes {
+		return d, false
 	}
-	cut := strings.LastIndexByte(d[:maxDiffBytes], '\n') + 1
+	cut := strings.LastIndexByte(d[:api.MaxDiffBytes], '\n') + 1
 	if cut == 0 {
-		cut = maxDiffBytes
+		cut = api.MaxDiffBytes
 		for cut > 0 && !utf8.RuneStart(d[cut]) {
 			cut--
 		}
 	}
-	return d[:cut] + "\n[jove kept the first " + strconv.Itoa(maxDiffBytes>>20) + " MB of this diff; the pull request has all of it]\n"
+	return d[:cut], true
 }

@@ -6,9 +6,11 @@ ALTER TABLE task_attempts ADD COLUMN github_repo TEXT NOT NULL DEFAULT ''; -- ow
 ALTER TABLE task_attempts ADD COLUMN github_installation_id INTEGER;
 
 -- What the agent changed: the commit it started from, and a unified diff for
--- review in jove.
+-- review in jove. Only the diff's first 512 KiB are kept (diff_truncated);
+-- the pull request has all of it.
 ALTER TABLE task_attempts ADD COLUMN base_sha TEXT NOT NULL DEFAULT '';
 ALTER TABLE task_attempts ADD COLUMN diff TEXT NOT NULL DEFAULT '';
+ALTER TABLE task_attempts ADD COLUMN diff_truncated INTEGER NOT NULL DEFAULT 0;
 
 -- The pull request jove opens with the attempt's changes. pr_url (from
 -- 0002) holds its link once it's open. '' means the attempt has none.

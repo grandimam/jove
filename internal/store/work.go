@@ -199,8 +199,8 @@ func (s *Store) CompleteAttempt(ctx context.Context, r Runner, attemptID int64, 
 			prState = api.PROpening
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE task_attempts SET base_sha = ?, diff = ?, pr_state = ? WHERE id = ?`,
-			ch.baseSHA, ch.diff, prState, a.id); err != nil {
+			`UPDATE task_attempts SET base_sha = ?, diff = ?, diff_truncated = ?, pr_state = ? WHERE id = ?`,
+			ch.baseSHA, ch.diff, ch.diffTruncated, prState, a.id); err != nil {
 			return err
 		}
 		insert, err := tx.PrepareContext(ctx,

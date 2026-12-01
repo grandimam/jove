@@ -233,7 +233,13 @@ type Attempt struct {
 	PRURL     string     `json:"pr_url,omitempty"`
 	Error     string     `json:"error,omitempty"`
 	Diff      string     `json:"diff,omitempty"` // the changes the agent made, as a unified diff
+	// DiffTruncated says Diff is only the start (MaxDiffBytes, cut at a line
+	// break); the pull request has all of it.
+	DiffTruncated bool `json:"diff_truncated,omitempty"`
 }
+
+// MaxDiffBytes is how much of an attempt's diff jove keeps and shows.
+const MaxDiffBytes = 512 << 10
 
 type TaskDetail struct {
 	Task

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"jove.run/jove/internal/api"
 )
@@ -228,9 +229,35 @@ func TestValidateChanges(t *testing.T) {
 		t.Fatalf("valid changes = %+v, %v", got, err)
 	}
 
-	long := strings.Repeat("+line\n", maxDiffBytes/6+10)
-	if d := clipDiff(long); len(d) > maxDiffBytes+200 || !strings.HasSuffix(d, "the pull request has all of it]\n") || !strings.HasPrefix(d, "+line\n") {
-		t.Fatalf("clipped diff is %d bytes, ending %q", len(d), d[len(d)-80:])
+	// Diffs are kept up to 512 KiB, cut at a line break.
+	if d, cut := clipDiff("+short\n"); d != "+short\n" || cut {
+		t.Fatalf("short diff = %q, %v", d, cut)
+	}
+	long := strings.Repeat("+line\n", api.MaxDiffBytes/6+10)
+	if d, cut := clipDiff(long); !cut || len(d) > api.MaxDiffBytes || len(d) < api.MaxDiffBytes-6 || !strings.HasSuffix(d, "+line\n") {
+		t.Fatalf("clipped diff is %d bytes (cut %v), ending %q", len(d), cut, d[len(d)-20:])
+	}
+	oneLine := strings.Repeat("é", api.MaxDiffBytes) // no line breaks; don't split a character
+	if d, cut := clipDiff(oneLine); !cut || len(d) > api.MaxDiffBytes || !utf8.ValidString(d) {
+		t.Fatalf("clipped one-line diff is %d bytes, valid %v", len(d), utf8.ValidString(d))
+	}
+}
+
+func TestDiffTruncatedInDetail(t *testing.T) {
+	ctx := context.Background()
+	s, aisha := setup(t)
+	withRepo(t, s, aisha)
+	r, _ := register(t, s, aisha, "macbook")
+	task := addTask(t, s, aisha, "big diff", "")
+	c, _ := claim(t, s, r)
+	ch := someChanges()
+	ch.Diff = strings.Repeat("+line\n", api.MaxDiffBytes/6+10)
+	if _, err := s.CompleteAttempt(ctx, r, c.AttemptID, api.CompleteRequest{Changes: ch}); err != nil {
+		t.Fatal(err)
+	}
+	a := taskDetail(t, s, aisha, task.Number).AttemptLog[0]
+	if !a.DiffTruncated || len(a.Diff) > api.MaxDiffBytes || !strings.HasSuffix(a.Diff, "\n") {
+		t.Fatalf("detail diff is %d bytes, truncated %v", len(a.Diff), a.DiffTruncated)
 	}
 }
 

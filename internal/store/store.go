@@ -454,7 +454,7 @@ func (s *Store) GetTask(ctx context.Context, actor User, owner, project string, 
 
 func (s *Store) attempts(ctx context.Context, taskID int64) ([]api.Attempt, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.number, ru.handle || '/' || r.name, a.outcome, a.started_at, a.ended_at, a.summary, a.pr_url, a.error, a.diff
+		SELECT a.number, ru.handle || '/' || r.name, a.outcome, a.started_at, a.ended_at, a.summary, a.pr_url, a.error, a.diff, a.diff_truncated
 		FROM task_attempts a
 		JOIN runners r ON r.id = a.runner_id
 		JOIN owners ru ON ru.id = r.user_id
@@ -469,7 +469,7 @@ func (s *Store) attempts(ctx context.Context, taskID int64) ([]api.Attempt, erro
 		var a api.Attempt
 		var started int64
 		var ended sql.NullInt64
-		if err := rows.Scan(&a.Number, &a.Runner, &a.Outcome, &started, &ended, &a.Summary, &a.PRURL, &a.Error, &a.Diff); err != nil {
+		if err := rows.Scan(&a.Number, &a.Runner, &a.Outcome, &started, &ended, &a.Summary, &a.PRURL, &a.Error, &a.Diff, &a.DiffTruncated); err != nil {
 			return nil, err
 		}
 		a.StartedAt = msTime(started)
