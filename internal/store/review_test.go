@@ -36,7 +36,7 @@ func comment(t *testing.T, s *Store, u User, number int64, body string) api.Task
 	return c
 }
 
-func detail(t *testing.T, s *Store, u User, number int64) api.TaskDetail {
+func taskDetail(t *testing.T, s *Store, u User, number int64) api.TaskDetail {
 	t.Helper()
 	d, err := s.GetTask(context.Background(), u, group, proj, number)
 	if err != nil {
@@ -115,7 +115,7 @@ func TestCommentPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range []User{eve, anon} {
-		d := detail(t, s, u, task.Number)
+		d := taskDetail(t, s, u, task.Number)
 		if len(d.Comments) != 5 || d.Comments[0].Author != "aisha" || d.Comments[0].Body != "hi from aisha" || d.Comments[0].Kind != api.CommentNote {
 			t.Fatalf("%q sees comments %+v", u.Handle, d.Comments)
 		}
@@ -137,15 +137,15 @@ func TestCommentPermissions(t *testing.T) {
 		{chen, api.TaskAbilities{}},
 		{ravi, api.TaskAbilities{}}, // a contributor now
 	} {
-		if got := detail(t, s, c.u, task.Number).Can; got != c.want {
+		if got := taskDetail(t, s, c.u, task.Number).Can; got != c.want {
 			t.Errorf("%s can %+v, want %+v", c.u.Handle, got, c.want)
 		}
 	}
-	if got := detail(t, s, ravi, ravis.Number).Can; got != (api.TaskAbilities{Comment: true}) {
+	if got := taskDetail(t, s, ravi, ravis.Number).Can; got != (api.TaskAbilities{Comment: true}) {
 		t.Errorf("ravi on his own task can %+v", got)
 	}
 
-	if got, want := historyKinds(detail(t, s, aisha, ravis.Number)), "ravi:task.created ravi:task.commented"; got != want {
+	if got, want := historyKinds(taskDetail(t, s, aisha, ravis.Number)), "ravi:task.created ravi:task.commented"; got != want {
 		t.Fatalf("history = %s, want %s", got, want)
 	}
 }
@@ -204,7 +204,7 @@ func TestEditAndDeleteComments(t *testing.T) {
 		t.Fatalf("author delete: %v", err)
 	}
 
-	d := detail(t, s, aisha, task.Number)
+	d := taskDetail(t, s, aisha, task.Number)
 	if len(d.Comments) != 1 || d.Comments[0].ID != ravis2.ID {
 		t.Fatalf("comments left = %+v", d.Comments)
 	}
@@ -236,7 +236,7 @@ func TestApprove(t *testing.T) {
 	}
 	_, err = s.ApproveTask(ctx, ben, group, proj, task.Number)
 	wantKind(t, err, ErrConflict)
-	if got, want := historyKinds(detail(t, s, aisha, task.Number)), "aisha:task.created aisha:task.claimed aisha:task.completed ben:task.approved"; got != want {
+	if got, want := historyKinds(taskDetail(t, s, aisha, task.Number)), "aisha:task.created aisha:task.claimed aisha:task.completed ben:task.approved"; got != want {
 		t.Fatalf("history = %s, want %s", got, want)
 	}
 
@@ -244,7 +244,7 @@ func TestApprove(t *testing.T) {
 	// done, not approving. Once it's out of play, approving works again.
 	addTask(t, s, aisha, "two", "")
 	c := toReview(t, s, r)
-	d := detail(t, s, ben, c.Task.Number)
+	d := taskDetail(t, s, ben, c.Task.Number)
 	for _, state := range []string{api.PROpening, api.PROpen} {
 		d.PR = &api.PullRequest{Number: 7, URL: "https://github.com/x/y/pull/7", State: state}
 		_, err = s.approve(ctx, ben, group, proj, d.Task)
@@ -297,7 +297,7 @@ func TestRequestChangesCarriesFeedbackToTheNextClaim(t *testing.T) {
 	wantKind(t, err, ErrConflict) // not in review anymore
 	comment(t, s, aisha, task.Number, "also, while it's queued")
 
-	d := detail(t, s, aisha, task.Number)
+	d := taskDetail(t, s, aisha, task.Number)
 	cr := d.Comments[1]
 	if cr.Kind != api.CommentChangeRequest || cr.Author != "ben" || cr.Body != "Use a trie, not a scan." || cr.Attempt != 1 {
 		t.Fatalf("change request = %+v", cr)
@@ -337,7 +337,7 @@ func TestRequestChangesCarriesFeedbackToTheNextClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d = detail(t, s, ben, withdrawn.Number)
+	d = taskDetail(t, s, ben, withdrawn.Number)
 	if err := s.DeleteComment(ctx, ben, group, proj, task.Number, d.Comments[len(d.Comments)-1].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestRequestChangesSupersedesOpenPR(t *testing.T) {
 
 	// Without a pull request in play, nothing is superseded.
 	c := toReview(t, s, r)
-	d := detail(t, s, aisha, c.Task.Number)
+	d := taskDetail(t, s, aisha, c.Task.Number)
 	d.PR = &api.PullRequest{Number: 3, State: api.PRFailed}
 	if _, err := s.requestChanges(ctx, aisha, group, proj, d.Task, "try again"); err != nil {
 		t.Fatal(err)
@@ -365,7 +365,7 @@ func TestRequestChangesSupersedesOpenPR(t *testing.T) {
 	}
 
 	c = toReview(t, s, r)
-	d = detail(t, s, aisha, c.Task.Number)
+	d = taskDetail(t, s, aisha, c.Task.Number)
 	d.PR = &api.PullRequest{Number: 7, URL: "https://github.com/x/y/pull/7", Branch: "jove/recipe-app-1", State: api.PROpen}
 	queued, err := s.requestChanges(ctx, aisha, group, proj, d.Task, "smaller diff please")
 	if err != nil || queued.Status != api.StatusQueued {
@@ -379,7 +379,7 @@ func TestRequestChangesSupersedesOpenPR(t *testing.T) {
 	if pr.Task != "weekend-hackers/recipe-app#1" || pr.Number != 7 || pr.URL != d.PR.URL || pr.Branch != "jove/recipe-app-1" {
 		t.Fatalf("superseded = %+v", pr)
 	}
-	if got := historyKinds(detail(t, s, aisha, c.Task.Number)); !strings.HasSuffix(got, "aisha:task.changes_requested aisha:task.pr_superseded") {
+	if got := historyKinds(taskDetail(t, s, aisha, c.Task.Number)); !strings.HasSuffix(got, "aisha:task.changes_requested aisha:task.pr_superseded") {
 		t.Fatalf("history = %s", got)
 	}
 	if err := s.SupersededPRClosed(ctx, pr.ID); err != nil {
