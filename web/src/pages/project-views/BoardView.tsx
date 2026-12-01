@@ -1,7 +1,7 @@
 import { ListTodo, Plus } from "lucide-react"
 import { useMemo } from "react"
 import { StatusIcon } from "@/components/icons"
-import { usePublicMode } from "@/components/mode"
+import { SITE_COLUMN, usePublicMode } from "@/components/mode"
 import { EmptyState, ErrorState } from "@/components/states"
 import { TaskCard } from "@/components/TaskCard"
 import { Button } from "@/components/ui/button"
@@ -41,7 +41,8 @@ export function BoardView() {
     <div
       className={cn(
         "flex flex-1 flex-col gap-3 p-3 md:flex-row md:overflow-x-auto",
-        publicMode ? "md:h-[calc(100svh-9rem)]" : "md:h-[calc(100svh-5.5rem)]", // headers above: (site nav +) page header + tabs
+        // Headers above: (site nav +) page header + tabs. Visitors get the site column.
+        publicMode ? cn(SITE_COLUMN, "py-3 md:h-[calc(100svh-9rem)]") : "md:h-[calc(100svh-5.5rem)]",
       )}
     >
       {board.columns.map((c) => {

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react"
 import { Link } from "react-router"
 import { GroupTile } from "@/components/GroupTile"
 import { PersonAvatar } from "@/components/icons"
-import { usePublicMode } from "@/components/mode"
+import { SITE_COLUMN, usePublicMode } from "@/components/mode"
 import { Crumb, PageHeader } from "@/components/PageHeader"
 import { EmptyState, ErrorState } from "@/components/states"
 import { Input } from "@/components/ui/input"
@@ -36,7 +36,7 @@ export function ExplorePage() {
           <Crumb>Explore</Crumb>
         </PageHeader>
       )}
-      <div className={cn("mx-auto grid w-full gap-8", publicMode ? "max-w-6xl px-5 pt-12 pb-16 sm:px-8" : "max-w-4xl p-6")}>
+      <div className={cn("mx-auto grid w-full gap-8", publicMode ? cn(SITE_COLUMN, "pt-12 pb-16") : "max-w-4xl p-6")}>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className={cn("font-semibold tracking-tight", publicMode ? "text-3xl tracking-[-0.03em]" : "text-xl")}>Find a group to help</h1>

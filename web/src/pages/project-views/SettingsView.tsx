@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react"
+import { usePageClass } from "@/components/mode"
 import { Link } from "react-router"
 import { toast } from "sonner"
 import { GitHubMark } from "@/components/AuthGate"
@@ -10,9 +11,10 @@ import { ago } from "@/lib/time"
 import { useProject } from "@/pages/project"
 
 export function SettingsView() {
+  const pageClass = usePageClass("mx-auto grid w-full max-w-3xl gap-6 p-6", "grid max-w-6xl gap-6 py-6")
   const { owner, project, info } = useProject()
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-6 p-6">
+    <div className={pageClass}>
       <Section title="General">
         <Field label="Owner">
           <Link to={`/${owner}`} className="hover:underline">

@@ -1,4 +1,5 @@
 import { Cpu, Plus } from "lucide-react"
+import { usePageClass } from "@/components/mode"
 import { useState } from "react"
 import { Link } from "react-router"
 import { AddRunnerDialog } from "@/components/AddRunnerDialog"
@@ -11,13 +12,14 @@ import { cn } from "@/lib/utils"
 import { useProject } from "@/pages/project"
 
 export function RunnersView() {
+  const pageClass = usePageClass("mx-auto grid w-full max-w-5xl gap-5 p-6", "grid gap-5 py-6")
   const { owner, project, runners, canRun } = useProject()
   const [adding, setAdding] = useState(false)
   const list = runners.data ?? []
   const online = list.filter((r) => r.online).length
 
   return (
-    <div className="mx-auto grid w-full max-w-5xl gap-5 p-6">
+    <div className={pageClass}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold">Runners</h2>

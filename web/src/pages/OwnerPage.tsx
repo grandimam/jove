@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { GroupGitHub } from "@/components/github"
 import { GroupMark, PersonAvatar } from "@/components/icons"
 import { InsightsView } from "@/components/insights/InsightsView"
-import { usePublicMode } from "@/components/mode"
+import { usePageClass, usePublicMode } from "@/components/mode"
 import { NewProjectDialog } from "@/components/NewProjectDialog"
 import { Crumb, PageHeader } from "@/components/PageHeader"
 import { EmptyState, ErrorState } from "@/components/states"
@@ -40,6 +40,7 @@ export function OwnerPage() {
 }
 
 function GroupPage({ group }: { group: Group }) {
+  const pageClass = usePageClass("mx-auto grid w-full max-w-5xl gap-8 p-6", "grid gap-8 py-8")
   const owner = group.handle
   const me = useMe()
   const publicMode = usePublicMode()
@@ -104,7 +105,7 @@ function GroupPage({ group }: { group: Group }) {
         </span>
       </PageHeader>
 
-      <div className="mx-auto grid w-full max-w-5xl gap-8 p-6">
+      <div className={pageClass}>
         {group.description && <p className="max-w-2xl text-[15px] text-muted-foreground">{group.description}</p>}
 
         {/* Members see projects in the sidebar; visitors need them here. */}
@@ -289,6 +290,7 @@ function GroupSettings({ group, open, onOpenChange }: { group: Group; open: bool
 }
 
 function PersonPage({ handle }: { handle: string }) {
+  const pageClass = usePageClass("mx-auto grid w-full max-w-3xl gap-8 p-6", "grid gap-8 py-8")
   const person = usePerson(handle)
   const me = useMe()
   if (person.isPending) return <Skeleton className="m-6 h-48 rounded-lg" />
@@ -300,7 +302,7 @@ function PersonPage({ handle }: { handle: string }) {
       <PageHeader>
         <Crumb>{p.display_name || p.handle}</Crumb>
       </PageHeader>
-      <div className="mx-auto grid w-full max-w-3xl gap-8 p-6">
+      <div className={pageClass}>
         <div className="flex items-center gap-4">
           <PersonAvatar person={p} className="size-16 text-2xl" />
           <div className="min-w-0">

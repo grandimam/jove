@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { Link, useLocation } from "react-router"
 import { Logo } from "@/components/Logo"
+import { SITE_COLUMN } from "@/components/mode"
 import { Button } from "@/components/ui/button"
 import { useAuthStatus } from "@/lib/queries"
 import { cn } from "@/lib/utils"
@@ -9,7 +10,7 @@ export const REPO = "https://github.com/grandimam/jove"
 
 // Wrap is the website's content column.
 export function Wrap({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("mx-auto w-full max-w-6xl px-5 sm:px-8", className)}>{children}</div>
+  return <div className={cn(SITE_COLUMN, className)}>{children}</div>
 }
 
 // SiteNav is the website's top bar, the same on the landing page and on every

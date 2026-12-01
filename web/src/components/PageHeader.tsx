@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 import { Separator } from "@/components/ui/separator"
-import { usePublicMode } from "@/components/mode"
+import { SITE_COLUMN, usePublicMode } from "@/components/mode"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
 
@@ -12,20 +12,17 @@ import { cn } from "@/lib/utils"
 export function PageHeader({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   const publicMode = usePublicMode()
   return (
-    <header
-      className={cn(
-        "sticky z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur",
-        publicMode ? "top-14" : "top-0",
-      )}
-    >
-      {!publicMode && (
-        <>
-          <SidebarTrigger className="-ml-1 size-7" />
-          <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
-        </>
-      )}
-      <nav className="flex min-w-0 flex-1 items-center gap-1 text-[13px]">{children}</nav>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    <header className={cn("sticky z-20 h-12 shrink-0 border-b bg-background/95 backdrop-blur", publicMode ? "top-14" : "top-0")}>
+      <div className={cn("flex h-full items-center gap-2", publicMode ? SITE_COLUMN : "px-3")}>
+        {!publicMode && (
+          <>
+            <SidebarTrigger className="-ml-1 size-7" />
+            <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+          </>
+        )}
+        <nav className="flex min-w-0 flex-1 items-center gap-1 text-[13px]">{children}</nav>
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      </div>
     </header>
   )
 }

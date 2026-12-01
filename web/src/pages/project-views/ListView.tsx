@@ -1,4 +1,5 @@
 import { ChevronRight, ListTodo } from "lucide-react"
+import { usePageClass } from "@/components/mode"
 import { useMemo } from "react"
 import { Link } from "react-router"
 import { Tag } from "@/components/badges"
@@ -16,6 +17,7 @@ import { useProject } from "@/pages/project"
 const ORDER: TaskStatus[] = ["running", "review", "failed", "queued", "done", "canceled"]
 
 export function ListView() {
+  const pageClass = usePageClass("pb-10", "pb-10")
   const { tasks, newTask, canAdd } = useProject()
   const groups = useMemo(() => byStatus(tasks.data ?? []), [tasks.data])
 
@@ -38,7 +40,7 @@ export function ListView() {
   }
 
   return (
-    <div className="pb-10">
+    <div className={pageClass}>
       {ORDER.filter((s) => groups[s].length > 0).map((s) => (
         <Collapsible key={s} defaultOpen={s !== "canceled"} className="group/list">
           <CollapsibleTrigger className="flex h-9 w-full items-center gap-2 border-b bg-muted/40 px-4 text-left text-[13px] hover:bg-muted/70">
