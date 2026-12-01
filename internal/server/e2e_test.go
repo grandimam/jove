@@ -109,20 +109,25 @@ func TestRunnerToMergedPullRequest(t *testing.T) {
 	e.gh.inspect(recipeRepo, func(g *fakeGit) {
 		got := map[string]any{}
 		for _, en := range g.treeReqs[0] {
-			got[en["path"].(string)] = en["sha"]
+			got[en["path"].(string)] = en["content"]
 		}
 		want := map[string]any{
-			"search/search.go": blobSHA([]byte("package search\n")),
-			"README.md":        blobSHA([]byte("# recipe-app\n\nNow with search.\n")),
-			"old.txt":          nil,
+			"search/search.go": "package search\n",
+			"README.md":        "# recipe-app\n\nNow with search.\n",
+			"old.txt":          nil, // deleted
 		}
 		if len(got) != len(want) {
 			t.Fatalf("tree entries = %v", got)
 		}
-		for path, sha := range want {
-			if got[path] != sha {
-				t.Errorf("tree entry %s = %v, want %v", path, got[path], sha)
+		for path, content := range want {
+			if got[path] != content {
+				t.Errorf("tree entry %s = %q, want %q", path, got[path], content)
 			}
+		}
+		files := committed(g, d.PR.Branch)
+		if _, ok := files["old.txt"]; ok || files["README.md"] != (fakeEntry{"100644", blobSHA([]byte("# recipe-app\n\nNow with search.\n"))}) ||
+			files["scripts/build.sh"] != (fakeEntry{"100755", blobSHA([]byte("#!/bin/sh\ngo build\n"))}) {
+			t.Errorf("committed files = %v", files)
 		}
 		if p := g.pulls[0]; p.Title != "Add search" || p.Base != "main" || !strings.Contains(p.Body, "Added a search package") {
 			t.Errorf("pull request = %+v", p)

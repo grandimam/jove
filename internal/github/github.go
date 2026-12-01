@@ -513,18 +513,43 @@ func (c *Client) GetCommit(ctx context.Context, token string, repoID int64, sha 
 	return out, c.api(ctx, http.MethodGet, repoPath(repoID)+"/git/commits/"+url.PathEscape(sha), token, nil, &out)
 }
 
-// TreeEntry is one path in a new tree. A nil SHA deletes the path from the
-// base tree; GitHub wants the "sha" key present and null for that, so it
-// isn't omitted.
+// TreeEntry is one file in a new tree: a blob GitHub already has (SHA), or
+// a text file's content for GitHub to store as a blob itself (Content), or,
+// with neither, the path deleted from the base tree.
 type TreeEntry struct {
-	Path string  `json:"path"`
-	Mode string  `json:"mode"` // 100644 or 100755
-	Type string  `json:"type"` // blob
-	SHA  *string `json:"sha"`
+	Path    string
+	Mode    string  // 100644, 100755, or 120000 for a symbolic link (its content is the target)
+	SHA     string  // a blob from CreateBlob
+	Content *string // or the file itself, UTF-8; it may be empty
+}
+
+// MarshalJSON writes the entry as GitHub wants it: "sha" or "content", never
+// both; and for a deletion, "sha" present and null.
+func (e TreeEntry) MarshalJSON() ([]byte, error) {
+	type entry struct {
+		Path    string  `json:"path"`
+		Mode    string  `json:"mode"`
+		Type    string  `json:"type"`
+		SHA     *string `json:"sha,omitempty"`
+		Content *string `json:"content,omitempty"`
+	}
+	type deletion struct {
+		Path string  `json:"path"`
+		Mode string  `json:"mode"`
+		Type string  `json:"type"`
+		SHA  *string `json:"sha"`
+	}
+	switch {
+	case e.Content != nil:
+		return json.Marshal(entry{Path: e.Path, Mode: e.Mode, Type: "blob", Content: e.Content})
+	case e.SHA != "":
+		return json.Marshal(entry{Path: e.Path, Mode: e.Mode, Type: "blob", SHA: &e.SHA})
+	}
+	return json.Marshal(deletion{Path: e.Path, Mode: e.Mode, Type: "blob"})
 }
 
 // CreateTree makes a tree from baseTree with entries applied, and returns
-// its SHA.
+// its SHA. GitHub stores the blob for each entry given as Content.
 func (c *Client) CreateTree(ctx context.Context, token string, repoID int64, baseTree string, entries []TreeEntry) (string, error) {
 	var resp struct {
 		SHA string `json:"sha"`

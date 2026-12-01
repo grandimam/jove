@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -99,6 +100,13 @@ func (f *fakeGH) count(endpoint string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls[endpoint]
+}
+
+// callCounts is how many requests each endpoint has had.
+func (f *fakeGH) callCounts() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.calls)
 }
 
 // repo returns a repository's git data; hold f.mu while using it.
@@ -479,10 +487,20 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			path, _ := e["path"].(string)
 			mode, _ := e["mode"].(string)
 			sha, present := e["sha"]
+			content, inline := e["content"]
 			switch {
-			case !present || e["type"] != "blob" || (mode != "100644" && mode != "100755"):
+			case present == inline || e["type"] != "blob" || (mode != "100644" && mode != "100755"):
 				fail(w, http.StatusUnprocessableEntity, "Invalid tree info")
 				return
+			case inline:
+				text, ok := content.(string)
+				if !ok {
+					fail(w, http.StatusUnprocessableEntity, "Invalid tree info: content isn't a string")
+					return
+				}
+				sha := blobSHA([]byte(text))
+				g.blobs[sha] = []byte(text)
+				files[path] = fakeEntry{mode, sha}
 			case sha == nil:
 				if _, ok := files[path]; !ok {
 					fail(w, http.StatusUnprocessableEntity, "GitRPC::BadObjectState")

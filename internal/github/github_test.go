@@ -61,10 +61,21 @@ func TestErrorDetails(t *testing.T) {
 	}
 }
 
-func TestTreeEntryDeletesWithNullSHA(t *testing.T) {
-	sha := "abc"
-	b, _ := json.Marshal([]TreeEntry{{Path: "a", Mode: "100644", Type: "blob", SHA: &sha}, {Path: "b", Mode: "100644", Type: "blob"}})
-	if string(b) != `[{"path":"a","mode":"100644","type":"blob","sha":"abc"},{"path":"b","mode":"100644","type":"blob","sha":null}]` {
-		t.Fatalf("entries = %s", b)
+func TestTreeEntryJSON(t *testing.T) {
+	text, empty := "hi \"there\"\n", ""
+	b, _ := json.Marshal([]TreeEntry{
+		{Path: "a", Mode: "100644", SHA: "abc"},
+		{Path: "b", Mode: "100644"},
+		{Path: "c", Mode: "100755", Content: &text},
+		{Path: "d", Mode: "100644", Content: &empty},
+		{Path: "e", Mode: "120000", Content: &text},
+	})
+	want := `[{"path":"a","mode":"100644","type":"blob","sha":"abc"},` +
+		`{"path":"b","mode":"100644","type":"blob","sha":null},` + // deleted
+		`{"path":"c","mode":"100755","type":"blob","content":"hi \"there\"\n"},` +
+		`{"path":"d","mode":"100644","type":"blob","content":""},` +
+		`{"path":"e","mode":"120000","type":"blob","content":"hi \"there\"\n"}]`
+	if string(b) != want {
+		t.Fatalf("entries = %s\nwant      %s", b, want)
 	}
 }

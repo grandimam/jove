@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 
 	"jove.run/jove/internal/api"
 	"jove.run/jove/internal/client"
+	"jove.run/jove/internal/server"
 )
 
 const recipeRepo = "weekend-org/recipe-app"
@@ -128,18 +130,28 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
-// someChanges adds, modifies, deletes, and adds an executable.
+// logo is a small binary file: bytes that aren't UTF-8, and NULs.
+var logo = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0x0d, 0xff, 0xfe}
+
+// someChanges adds, modifies, deletes, and adds an executable and a binary
+// file.
 func someChanges(base string) *api.Changes {
 	return &api.Changes{
 		BaseSHA: base,
 		Diff:    "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,3 @@\n # weekend-org/recipe-app\n+\n+Now with search.\n",
 		Files: []api.FileChange{
 			{Path: "README.md", Mode: "100644", Content: b64("# weekend-org/recipe-app\n\nNow with search.\n")},
-			{Path: "search/search.go", Mode: "100644", Content: b64("package search\n")},
+			{Path: "assets/logo.png", Mode: "100644", Content: base64.StdEncoding.EncodeToString(logo)},
 			{Path: "old.txt", Deleted: true},
 			{Path: "scripts/search.sh", Mode: "100755", Content: b64("#!/bin/sh\ngo run ./search\n")},
+			{Path: "search/search.go", Mode: "100644", Content: b64("package search\n")},
 		},
 	}
+}
+
+// committed is the files on a branch, holding the fake's lock.
+func committed(g *fakeGit, branch string) map[string]fakeEntry {
+	return g.trees[g.commits[g.refs["heads/"+branch]].tree]
 }
 
 func TestTaskToPullRequest(t *testing.T) {
@@ -185,7 +197,11 @@ func TestTaskToPullRequest(t *testing.T) {
 	}
 	taskURL := e.url + "/weekend/recipe-app?task=1"
 
-	// What GitHub received.
+	// What GitHub received: text inline in one create-tree request, and a
+	// blob only for the binary file.
+	if n := e.gh.count("POST blobs"); n != 1 {
+		t.Errorf("%d blobs created, want 1 (for the binary file)", n)
+	}
 	e.gh.inspect(recipeRepo, func(g *fakeGit) {
 		if len(g.treeReqs) != 1 {
 			t.Fatalf("%d create-tree calls", len(g.treeReqs))
@@ -194,20 +210,26 @@ func TestTaskToPullRequest(t *testing.T) {
 		for _, en := range g.treeReqs[0] {
 			entries[en["path"].(string)] = en
 		}
-		wantBlob := func(path, mode, content string) {
+		wantInline := func(path, mode, content string) {
 			t.Helper()
 			en := entries[path]
-			if en == nil || en["mode"] != mode || en["type"] != "blob" || en["sha"] != blobSHA([]byte(content)) {
-				t.Errorf("tree entry %s = %v", path, en)
+			if _, sha := en["sha"]; en == nil || en["mode"] != mode || en["type"] != "blob" || en["content"] != content || sha {
+				t.Errorf("tree entry %s = %v, want its content inline", path, en)
 			}
 		}
-		wantBlob("README.md", "100644", "# weekend-org/recipe-app\n\nNow with search.\n")
-		wantBlob("search/search.go", "100644", "package search\n")
-		wantBlob("scripts/search.sh", "100755", "#!/bin/sh\ngo run ./search\n")
-		if del, ok := entries["old.txt"]; !ok || len(entries) != 4 {
+		wantInline("README.md", "100644", "# weekend-org/recipe-app\n\nNow with search.\n")
+		wantInline("search/search.go", "100644", "package search\n")
+		wantInline("scripts/search.sh", "100755", "#!/bin/sh\ngo run ./search\n")
+		if en := entries["assets/logo.png"]; en == nil || en["mode"] != "100644" || en["sha"] != blobSHA(logo) || en["content"] != nil {
+			t.Errorf("binary tree entry = %v, want its blob", en)
+		}
+		if del, ok := entries["old.txt"]; !ok || len(entries) != 5 {
 			t.Errorf("tree entries = %v", entries)
-		} else if sha, present := del["sha"]; !present || sha != nil {
+		} else if sha, present := del["sha"]; !present || sha != nil || del["content"] != nil {
 			t.Errorf("deleted entry = %v, want sha: null", del)
+		}
+		if g.treeReqs[0][0]["path"] != "old.txt" {
+			t.Errorf("deletions should come first: %v", g.treeReqs[0])
 		}
 
 		head := g.refs["heads/jove/recipe-app-1"]
@@ -215,13 +237,20 @@ func TestTaskToPullRequest(t *testing.T) {
 		if !slices.Equal(commit.parents, []string{base}) || commit.message != "Add search\n\nAdded a search package.\n\nTask: "+taskURL+"\n" {
 			t.Errorf("commit = %+v", commit)
 		}
+		files := committed(g, "jove/recipe-app-1")
 		var paths []string
-		for p := range g.trees[commit.tree] {
+		for p := range files {
 			paths = append(paths, p)
 		}
 		slices.Sort(paths)
-		if strings.Join(paths, " ") != "README.md scripts/build.sh scripts/search.sh search/search.go" {
+		if strings.Join(paths, " ") != "README.md assets/logo.png scripts/build.sh scripts/search.sh search/search.go" {
 			t.Errorf("committed files = %v", paths)
+		}
+		for _, f := range changes.Files {
+			raw, _ := base64.StdEncoding.DecodeString(f.Content)
+			if got := files[f.Path]; !f.Deleted && got != (fakeEntry{f.Mode, blobSHA(raw)}) {
+				t.Errorf("committed %s = %+v, want mode %s, blob %s", f.Path, got, f.Mode, blobSHA(raw))
+			}
 		}
 		if g.refs["heads/main"] != base {
 			t.Errorf("main moved: jove must only write its own branch")
@@ -250,6 +279,82 @@ func TestTaskToPullRequest(t *testing.T) {
 	if d.Status != api.StatusDone || d.PR.State != api.PRMerged || last.Kind != "task.pr_merged" || last.Actor != "aisha-k" {
 		t.Fatalf("after merge: %s, PR %+v, last event %+v", d.Status, d.PR, last)
 	}
+}
+
+// TestLargeChangeTakesFewRequests opens a pull request for 300 source files
+// and then some: text goes inline in create-tree requests, chained when it's
+// more than one request carries, and only binary or big files take a blob
+// request each. One blob per file would have been 313 requests, well past
+// GitHub's limit of about 80 content-creating requests a minute.
+func TestLargeChangeTakesFewRequests(t *testing.T) {
+	ctx := context.Background()
+	e := newPREnv(t)
+	e.run(10 * time.Millisecond)
+	e.addTask("Big change")
+	claim := e.claim()
+
+	want := map[string][]byte{} // path → content
+	add := func(path string, content []byte) { want[path] = content }
+	for i := range 300 {
+		add(fmt.Sprintf("pkg/f%03d.go", i), []byte(fmt.Sprintf("package pkg\n\n// F%d is file %d.\n%s", i, i, strings.Repeat("// filler\n", 100))))
+	}
+	// Big text files that still go inline, together more than one request's
+	// budget; one text file too big to inline; two binary files.
+	for i := range 9 {
+		add(fmt.Sprintf("data/big%d.txt", i), []byte(strings.Repeat(fmt.Sprintf("line %d\n", i), server.MaxInlineFile/7)))
+	}
+	add("data/huge.txt", []byte(strings.Repeat("y", server.MaxInlineFile)+"\n"))
+	add("assets/a.png", append(slices.Clone(logo), 'a'))
+	add("assets/b.png", append(slices.Clone(logo), 'b'))
+	changes := &api.Changes{BaseSHA: e.gh.baseSHA(recipeRepo), Files: []api.FileChange{{Path: "old.txt", Deleted: true}}}
+	for path, content := range want {
+		changes.Files = append(changes.Files, api.FileChange{Path: path, Mode: "100644", Content: base64.StdEncoding.EncodeToString(content)})
+	}
+
+	before := e.gh.callCounts()
+	if _, err := e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: changes}); err != nil {
+		t.Fatal(err)
+	}
+	d := e.waitFor(1, "the pull request to open", prState(api.PROpen))
+	after := e.gh.callCounts()
+	total := 0
+	for name, n := range after {
+		total += n - before[name]
+	}
+	if blobs := after["POST blobs"] - before["POST blobs"]; blobs != 3 {
+		t.Errorf("%d blobs, want 3 (one big text file, two binary files)", blobs)
+	}
+	if trees := after["POST trees"] - before["POST trees"]; trees != 2 {
+		t.Errorf("%d create-tree requests, want 2", trees)
+	}
+	// A token, the repository, the base commit, 3 blobs, 2 trees, the commit,
+	// the branch and the pull request.
+	if total > 11 {
+		t.Errorf("opening the pull request took %d requests: %v then %v", total, before, after)
+	}
+
+	e.gh.inspect(recipeRepo, func(g *fakeGit) {
+		for i, req := range g.treeReqs {
+			size := 0
+			for _, en := range req {
+				if c, ok := en["content"].(string); ok {
+					size += len(c)
+				}
+			}
+			if size > server.MaxInlineTree {
+				t.Errorf("create-tree request %d carried %d bytes inline; the budget is %d", i, size, server.MaxInlineTree)
+			}
+		}
+		files := committed(g, d.PR.Branch)
+		if _, ok := files["old.txt"]; ok || len(files) != len(want)+2 { // README.md and scripts/build.sh stay
+			t.Errorf("committed %d files, want %d", len(files), len(want)+2)
+		}
+		for path, content := range want {
+			if files[path] != (fakeEntry{"100644", blobSHA(content)}) {
+				t.Errorf("committed %s = %+v, want blob %s", path, files[path], blobSHA(content))
+			}
+		}
+	})
 }
 
 func TestClosedPullRequestFailsTheTask(t *testing.T) {

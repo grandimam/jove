@@ -1,12 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"jove.run/jove/internal/api"
 	"jove.run/jove/internal/github"
@@ -355,6 +357,10 @@ func (e *publishError) Unwrap() error { return e.err }
 func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRequest, string, error) {
 	var none github.PullRequest
 	fail := func(step string, err error) (github.PullRequest, string, error) {
+		var pe *publishError
+		if errors.As(err, &pe) {
+			step, err = pe.step, pe.err
+		}
 		return none, "", &publishError{step, err}
 	}
 	if p.InstallationID == 0 {
@@ -375,24 +381,9 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 	if err != nil {
 		return fail(stepBase, err)
 	}
-	entries := make([]github.TreeEntry, 0, len(p.Files))
-	for _, f := range p.Files {
-		e := github.TreeEntry{Path: f.Path, Mode: f.Mode, Type: "blob"}
-		if f.Deleted {
-			// A null SHA deletes the path; GitHub still wants a mode and type.
-			e.Mode = "100644"
-		} else {
-			sha, err := s.gh.CreateBlob(ctx, token, id, f.Content)
-			if err != nil {
-				return fail(stepBlob, err)
-			}
-			e.SHA = &sha
-		}
-		entries = append(entries, e)
-	}
-	tree, err := s.gh.CreateTree(ctx, token, id, base.Tree.SHA, entries)
+	tree, err := s.buildTree(ctx, token, id, base.Tree.SHA, p.Files)
 	if err != nil {
-		return fail(stepTree, err)
+		return fail(stepTree, err) // or the step buildTree says
 	}
 	commit, err := s.gh.CreateCommit(ctx, token, id, s.commitMessage(p), tree, []string{p.BaseSHA})
 	if err != nil {
@@ -418,6 +409,87 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 		return fail(stepPull, err)
 	}
 	return pr, branch, nil
+}
+
+// How much of a change goes inline, as content in the create-tree request,
+// rather than through a create-blob request per file.
+//
+// GitHub counts every blob, tree and commit it creates against a secondary
+// rate limit of about 80 content-creating requests a minute (and 500 an
+// hour), so a blob per file stalls any change of a few hundred files. A tree
+// request can instead carry the files themselves, and GitHub stores their
+// blobs. Only text can go that way, since content is a JSON string: valid
+// UTF-8 without NUL bytes (git's own test for binary). Everything else still
+// takes a blob request.
+//
+// maxInlineFile keeps big text files (lockfiles, generated code, data) to a
+// blob request of their own. A change is at most api.MaxChangesBytes, so
+// there can be at most 40 of them, and an ordinary change of source files
+// fits in one tree request.
+//
+// maxInlineTree caps the content one tree request carries. GitHub doesn't
+// document a body limit for the endpoint, but it gives up on any request it
+// takes more than 10 seconds to process; a few MiB keeps each one quick. A
+// bigger change takes a chain of tree requests, each building on the last:
+// at most 6 for the largest change jove takes.
+const (
+	maxInlineFile = 512 << 10
+	maxInlineTree = 4 << 20
+)
+
+// buildTree makes the commit's tree: base with files applied. Text goes
+// inline, within the budgets above; other files are stored as blobs first.
+// Errors say which step failed, as a *publishError.
+func (s *Server) buildTree(ctx context.Context, token string, repoID int64, base string, files []store.PublishFile) (string, error) {
+	entries := make([]github.TreeEntry, 0, len(files))
+	// Deletions go first, so a path that turns from a file into a directory
+	// (or back) is cleared before it's written.
+	for _, f := range files {
+		if f.Deleted {
+			// GitHub wants a mode even for a deletion.
+			entries = append(entries, github.TreeEntry{Path: f.Path, Mode: "100644"})
+		}
+	}
+	for _, f := range files {
+		if f.Deleted {
+			continue
+		}
+		e := github.TreeEntry{Path: f.Path, Mode: f.Mode}
+		if inline(f.Content) {
+			text := string(f.Content)
+			e.Content = &text
+		} else {
+			sha, err := s.gh.CreateBlob(ctx, token, repoID, f.Content)
+			if err != nil {
+				return "", &publishError{stepBlob, err}
+			}
+			e.SHA = sha
+		}
+		entries = append(entries, e)
+	}
+	tree := base
+	for len(entries) > 0 {
+		n, size := 0, 0
+		for ; n < len(entries); n++ {
+			if c := entries[n].Content; c != nil {
+				if size+len(*c) > maxInlineTree && n > 0 {
+					break
+				}
+				size += len(*c)
+			}
+		}
+		var err error
+		if tree, err = s.gh.CreateTree(ctx, token, repoID, tree, entries[:n]); err != nil {
+			return "", &publishError{stepTree, err}
+		}
+		entries = entries[n:]
+	}
+	return tree, nil
+}
+
+// inline reports whether a file can go inline in a create-tree request.
+func inline(content []byte) bool {
+	return len(content) <= maxInlineFile && utf8.Valid(content) && bytes.IndexByte(content, 0) < 0
 }
 
 // findRepo looks a repository up by GitHub's id for it, which survives
