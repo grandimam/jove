@@ -130,6 +130,7 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("PATCH /v1/groups/{group}", s.updateGroup)
 	mux.HandleFunc("POST /v1/groups/{group}/join", s.joinGroup)
 	mux.HandleFunc("POST /v1/groups/{group}/leave", s.leaveGroup)
+	s.memberRoutes(mux)
 	mux.HandleFunc("GET /v1/explore/groups", s.exploreGroups)
 	mux.HandleFunc("GET /v1/explore/people", s.explorePeople)
 	mux.HandleFunc("GET /v1/people/{handle}", s.person)
@@ -246,6 +247,7 @@ func (s *Server) leaveGroup(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, 0, nil, err)
 		return
 	}
+	s.hub.notify() // tasks their runners held are back in the queue
 	w.WriteHeader(http.StatusNoContent)
 }
 
