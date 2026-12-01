@@ -1,0 +1,40 @@
+# Checks every 10 minutes that jove.run is up, using deploy/check-uptime.sh
+# (`make uptime` runs the same checks locally). A failing check is retried
+# once. If it still fails, the run opens a "jove.run is down" issue labelled
+# `uptime`, or comments on the one already open, and fails so GitHub emails
+# about the failed run. When all checks pass again it comments how long the
+# site was down and closes the issue. Caveats are in docs/operations.md.
+name: uptime
+
+on:
+  schedule:
+    # Every 10 minutes, at :03, :13 and so on rather than on the hour, when
+    # GitHub's scheduler is busiest and most likely to delay or drop runs.
+    - cron: "3-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# One check at a time, so two runs can't both open an issue.
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: deploy/check-uptime.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check jove.run
+        run: ./deploy/check-uptime.sh --issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
