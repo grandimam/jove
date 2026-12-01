@@ -9,7 +9,7 @@ import { InviteDialog } from "@/components/InviteDialog"
 import { MemberMenu } from "@/components/MemberMenu"
 import { usePageClass, usePublicMode } from "@/components/mode"
 import { NewProjectDialog } from "@/components/NewProjectDialog"
-import { Crumb, PageHeader } from "@/components/PageHeader"
+import { PageHeader } from "@/components/PageHeader"
 import { EmptyState, ErrorState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,10 +25,10 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { APIError } from "@/lib/api"
-import { can, useGroup, useGroupMembers, useGroupMembership, useLinkGitHub, useMe, usePerson, useProjects, useUpdateGroup } from "@/lib/queries"
+import { can, useGroup, useGroupMembers, useGroupMembership, useLinkGitHub, useMe, useProjects, useUpdateGroup } from "@/lib/queries"
 import type { Group } from "@/lib/types"
 import { cn } from "@/lib/utils"
-import { NotFoundPage } from "@/pages/NotFoundPage"
+import { PersonPage } from "@/pages/PersonPage"
 
 // OwnerPage is jove.run/<handle>: a group's overview, or a person's profile
 // (users and groups share handles).
@@ -321,71 +321,5 @@ function GroupSettings({ group, open, onOpenChange }: { group: Group; open: bool
         </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function PersonPage({ handle }: { handle: string }) {
-  const pageClass = usePageClass("mx-auto grid w-full max-w-3xl gap-8 p-6", "grid gap-8 py-8")
-  const person = usePerson(handle)
-  const me = useMe()
-  if (person.isPending) return <Skeleton className="m-6 h-48 rounded-lg" />
-  if (person.error) return <NotFoundPage />
-  const p = person.data
-  const isMe = me.data?.handle === handle
-  return (
-    <>
-      <PageHeader>
-        <Crumb>{p.display_name || p.handle}</Crumb>
-      </PageHeader>
-      <div className={pageClass}>
-        <div className="flex items-center gap-4">
-          <PersonAvatar person={p} className="size-16 text-2xl" />
-          <div className="min-w-0">
-            <h1 className="truncate text-xl font-semibold tracking-tight">{p.display_name || p.handle}</h1>
-            <div className="text-muted-foreground">
-              {p.handle}
-              {p.github_login && (
-                <>
-                  {" · "}
-                  <a href={`https://github.com/${p.github_login}`} className="hover:text-foreground">
-                    github.com/{p.github_login}
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3">
-          <div className="bg-card px-4 py-3">
-            <dt className="text-xs text-muted-foreground">Tasks done in public groups</dt>
-            <dd className="mt-1 text-xl font-semibold tabular-nums">{p.completed}</dd>
-          </div>
-          <div className="bg-card px-4 py-3">
-            <dt className="text-xs text-muted-foreground">Public groups</dt>
-            <dd className="mt-1 text-xl font-semibold tabular-nums">{p.groups.length}</dd>
-          </div>
-          <div className="bg-card px-4 py-3">
-            <dt className="text-xs text-muted-foreground">On jove since</dt>
-            <dd className="mt-1 text-xl font-semibold">{new Date(p.created_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })}</dd>
-          </div>
-        </dl>
-        <section className="grid gap-2">
-          <h2 className="text-[13px] font-semibold">Public groups</h2>
-          {p.groups.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {isMe ? "You're not in any public group yet, so your profile is only visible to you." : "None yet."}
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {p.groups.map((g) => (
-                <Link key={g} to={`/${g}`} className="inline-flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-[13px] hover:border-foreground/20">
-                  <GroupMark handle={g} className="size-4 text-[9px]" /> {g}
-                </Link>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-    </>
   )
 }

@@ -94,6 +94,25 @@ export interface Person {
   groups: string[]
   completed: number
   created_at: string
+  profile?: Profile // on their profile page: the work you can see
+}
+
+// Profile is someone's work as you may see it: public groups, groups you're
+// in, and (on your own profile) your own projects.
+export interface Profile {
+  completed: number
+  prs_merged: number
+  agents: string[]
+  groups: { handle: string; display_name?: string; visibility: "public" | "private"; role: Role }[]
+  projects: { project: string; visibility: "public" | "private" | "personal"; completed: number; last_at: string }[]
+  recent: {
+    project: string
+    number: number
+    title: string
+    visibility: "public" | "private" | "personal"
+    at: string
+    pr?: PullRequest
+  }[]
 }
 
 export interface Project {
