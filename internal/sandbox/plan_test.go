@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// These tests check how a Spec turns into a Seatbelt profile. They run on every system and start no sandbox.
+// These tests check how a Spec turns into a Seatbelt profile and bubblewrap
+// arguments. They run on every system and start no sandbox.
 
 func TestNewPlanRejectsBadSpecs(t *testing.T) {
 	home, err := os.UserHomeDir()
@@ -123,5 +124,49 @@ func TestSeatbeltProfileWithoutNetwork(t *testing.T) {
 	profile, _ := seatbeltProfile(testPlan(t), seatbeltOptions{})
 	if strings.Contains(profile, "remote ip") || strings.Contains(profile, "trustd") {
 		t.Errorf("a profile without network allows some:\n%s", profile)
+	}
+}
+
+func TestBwrapArgsOrderMounts(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	os.MkdirAll(home, 0o755)
+	p := testPlan(t)
+	p.hidden = []string{home}
+	p.read = []string{filepath.Join(home, ".agent", "bin")}
+	args := strings.Join(bwrapArgs(p, &bwrapNet{helper: "/usr/local/bin/jove", sockDir: "/tmp/sock"}), " ")
+
+	// Within each tree, the outer mount must come first so the inner one
+	// lands on top of it; the helper comes last.
+	pairs := [][2]string{
+		{"--ro-bind / /", "--tmpfs " + home},
+		{"--tmpfs " + home, "--ro-bind-try " + p.read[0]},
+		{"--ro-bind / /", "--bind-try /work/clone /work/clone"},
+		{"--bind-try /work/clone /work/clone", "--ro-bind-try /work/clone/.git/hooks"},
+		{"--ro-bind-try /work/clone/.git/hooks", "--bind /tmp/sock " + netDir},
+		{"--ro-bind-try " + p.read[0], "--ro-bind /usr/local/bin/jove " + helperPath},
+		{"--ro-bind /usr/local/bin/jove " + helperPath, "--chdir /work/clone -- " + helperPath + " agent --flag"},
+	}
+	for _, pair := range pairs {
+		a, b := strings.Index(args, pair[0]), strings.Index(args, pair[1])
+		if a < 0 || b < 0 {
+			t.Fatalf("bwrap args lack %q or %q:\n%s", pair[0], pair[1], args)
+		}
+		if a > b {
+			t.Errorf("%q should come before %q:\n%s", pair[0], pair[1], args)
+		}
+	}
+	if strings.Contains(args, "--share-net") {
+		t.Error("the sandbox shares the host's network")
+	}
+}
+
+func TestBwrapArgsWithoutNetworkRunTheCommandDirectly(t *testing.T) {
+	args := bwrapArgs(testPlan(t), nil)
+	if slices.Contains(args, helperPath) {
+		t.Errorf("no network should mean no helper: %q", args)
+	}
+	if got := strings.Join(args[len(args)-3:], " "); got != "-- agent --flag" {
+		t.Errorf("args end with %q", got)
 	}
 }
