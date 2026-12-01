@@ -17,6 +17,7 @@ import (
 	"jove.run/jove/internal/naming"
 	"jove.run/jove/internal/runner"
 	"jove.run/jove/internal/runner/agents"
+	"jove.run/jove/internal/sandbox"
 )
 
 func runnerCmd(g *globals) *cobra.Command {
@@ -34,6 +35,7 @@ func runnerStartCmd(g *globals) *cobra.Command {
 		maxTasks     int
 		trustTasks   bool
 		keepWorkdir  bool
+		unsafe       bool // --unsafe-no-sandbox
 		// Scheduling: what this runner takes and its daily caps.
 		tags            []string
 		includeUntagged bool
@@ -48,12 +50,22 @@ list, clones the project's repository for each one, runs your local agent in
 the clone, and sends back the files it changed. jove opens the pull request;
 the runner never pushes.
 
-Your agent's login never leaves this machine, and jove never reads it.
+Your agent's login never leaves this machine; the jove server never sees it.
 Ctrl-C hands the current task back to the queue; a second Ctrl-C quits
 immediately. Starting a runner with the same name again replaces the old one.
 
-Agents, and what each may do by default (the most restrictive mode it has
-that still lets it edit files):
+The sandbox. On macOS (Seatbelt), and on Linux with bubblewrap installed,
+every task runs in a sandbox, your own tasks included. Inside it the agent
+may run commands, like the project's tests, but it sees only the task's
+clone and an empty home directory, can't change the clone's .git, and can
+reach only its own servers. Your files and SSH keys stay out of its reach;
+only the agent's own login goes in. Claude Code signs in with
+CLAUDE_CODE_OAUTH_TOKEN if it's set (run ` + "`claude setup-token`" + ` once;
+recommended for public groups), else through your Keychain, read-only.
+
+Without a sandbox, tasks from public groups (where anyone who joins can
+write tasks) are refused, and each agent runs as you in the most
+restrictive mode it has that still lets it edit files:
 
   claude    Claude Code. Reads and edits files in the clone only: no shell
             commands, web fetch or MCP servers, and the repository's and
@@ -67,12 +79,18 @@ that still lets it edit files):
             opencode config and plugins are ignored.
   fake      Pretends to work, without touching the clone. For trying jove.
 
---trust-tasks lets the agent run any command as you, outside any sandbox and
-with network access (claude: --dangerously-skip-permissions; codex: --sandbox
-danger-full-access; opencode: shell, web and subagents allowed). Anyone who
-can add a task can tell your agent what to do, so only use it for projects
-whose tasks and code you trust.`,
+--trust-tasks matters only without a sandbox. It lets the agent run any
+command as you, with network access (claude: --dangerously-skip-permissions;
+codex: --sandbox danger-full-access; opencode: shell, web and subagents
+allowed). Anyone who can add a task can tell your agent what to do, so only
+use it for projects whose tasks and code you trust. With a sandbox it
+changes nothing: there the agent may always run commands, confined.
+
+--unsafe-no-sandbox also matters only without a sandbox. It takes tasks from
+public groups anyway, with a warning on every task. With --trust-tasks too,
+anyone who joins those groups can run commands on this machine as you.`,
 		Example: `  jove runner start --agent claude -p weekend-hackers/recipe-app
+  CLAUDE_CODE_OAUTH_TOKEN=... jove runner start --agent claude -p open-source/website
   jove runner start --agent codex --trust-tasks -p weekend-hackers/recipe-app
   jove runner start --name second -p weekend-hackers/recipe-app --fake-duration 20s`,
 		Args: cobra.NoArgs,
@@ -112,32 +130,30 @@ whose tasks and code you trust.`,
 				stop() // a second Ctrl-C kills the process
 			}()
 
+			sb, noSandbox := sandbox.Detect() // nil, and why, when this machine has none
+
 			c := g.client()
 			reg, err := c.RegisterRunner(ctx, api.RegisterRunnerRequest{Name: name, Agent: a.Name(), Projects: projects,
 				Tags: tags, IncludeUntagged: &includeUntagged, MaxTasksPerDay: maxTasksPerDay,
-				MaxAgentMinutesPerDay: int((maxAgentTime + time.Minute - 1) / time.Minute)})
+				MaxAgentMinutesPerDay: int((maxAgentTime + time.Minute - 1) / time.Minute),
+				Sandbox:               sandboxMode(sb), UnsafeNoSandbox: unsafe && sb == nil})
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "✓ runner %s is up · agent: %s · serving %s\n", reg.Runner.Name, reg.Runner.Agent, strings.Join(reg.Runner.Projects, ", "))
-			if m, ok := a.(interface{ Mode() string }); ok {
-				fmt.Fprintf(out, "  %s %s\n", a.Name(), m.Mode())
-				if !trustTasks {
-					fmt.Fprintf(out, "  (--trust-tasks lets it run commands; see `jove runner start --help`)\n")
-				}
-			} else {
-				fmt.Fprintf(out, "  the fake agent only pretends to work; use --agent %s for real work\n", strings.Join(agents.Real, ", --agent "))
-			}
+			describeMode(out, a, sb, noSandbox, trustTasks, unsafe)
 			fmt.Fprintf(out, "  your agent's login stays on this machine\n")
 			fmt.Fprintf(out, "  waiting for tasks (Ctrl-C to stop)\n")
 
 			return runner.Run(ctx, runner.Config{
-				Client:      c.WithToken(reg.Token),
-				Agent:       a,
-				Out:         out,
-				MaxTasks:    maxTasks,
-				KeepWorkdir: keepWorkdir,
+				Client:          c.WithToken(reg.Token),
+				Agent:           a,
+				Out:             out,
+				MaxTasks:        maxTasks,
+				KeepWorkdir:     keepWorkdir,
+				Sandbox:         sb,
+				UnsafeNoSandbox: unsafe,
 			})
 		},
 	}
@@ -148,7 +164,8 @@ whose tasks and code you trust.`,
 	cmd.Flags().StringVar(&name, "name", defaultRunnerName(), "name for this runner, unique among your runners")
 	cmd.Flags().StringSliceVarP(&projects, "project", "p", defaultProjects, "project to serve, as owner/name (repeatable; env JOVE_PROJECT)")
 	cmd.Flags().StringVar(&agent, "agent", "fake", "agent to run tasks with: "+strings.Join(agents.Real, ", ")+", or fake (pretends to work)")
-	cmd.Flags().BoolVar(&trustTasks, "trust-tasks", false, "let the agent run any command as you, outside any sandbox and with network access (by default it may only edit files in the task's clone, or for codex run sandboxed commands; see above)")
+	cmd.Flags().BoolVar(&trustTasks, "trust-tasks", false, "on a machine without a sandbox, let the agent run any command as you, with network access (by default it may only edit files in the task's clone, or for codex run sandboxed commands). No effect with a sandbox, where the agent may always run commands, confined; see above")
+	cmd.Flags().BoolVar(&unsafe, "unsafe-no-sandbox", false, "on a machine without a sandbox, take tasks from public groups anyway, with a warning on every task: anyone who joins those groups can then drive your agent here. No effect with a sandbox")
 	cmd.Flags().BoolVar(&keepWorkdir, "keep-workdir", false, "keep each task's clone after the task ends, for debugging (clones go in "+runner.DefaultWorkRoot()+")")
 	cmd.Flags().DurationVar(&fakeDuration, "fake-duration", 10*time.Second, "how long the fake agent takes per task")
 	cmd.Flags().Float64Var(&fakeFailRate, "fake-fail-rate", 0, "chance (0-1) that the fake agent fails a task")
@@ -178,7 +195,7 @@ func runnerListCmd(g *globals) *cobra.Command {
 				tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 				fmt.Fprintln(tw, "RUNNER\tAGENT\tSTATUS\tWORKING ON\tSERVES")
 				for _, r := range runners {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.Agent, runnerStatus(r), orDash(r.Current), strings.Join(r.Projects, ", "))
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, agentAndSandbox(r), runnerStatus(r), orDash(r.Current), strings.Join(r.Projects, ", "))
 				}
 				tw.Flush()
 			})

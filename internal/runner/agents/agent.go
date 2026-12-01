@@ -1,6 +1,7 @@
 // Package agents adapts coding agents (Claude Code, Codex, opencode) to the
-// runner. Each agent runs on its owner's machine with its owner's own login;
-// jove never reads that login.
+// runner. Each agent runs on its owner's machine with its owner's own login,
+// which never leaves that machine. In the task's sandbox the agent gets a
+// copy of it (sandboxed.go, login.go); otherwise jove never reads it.
 package agents
 
 import (
