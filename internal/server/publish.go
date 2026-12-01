@@ -296,11 +296,8 @@ func (s *Server) closeSuperseded(ctx context.Context, pr store.SupersededPR) {
 		done()
 		return
 	}
-	if err := s.store.PRSuperseded(ctx, pr.TaskID, pr.Number); err != nil {
-		s.log.Error("recording a superseded pull request", "task", pr.Task, "err", err)
-		return
-	}
-	done()
+	// Say why on the pull request before the task shows it closed, so anyone
+	// following the link finds the reason. A failed comment doesn't stop it.
 	token, err := s.installationToken(ctx, installationID)
 	if err == nil {
 		err = s.gh.Comment(ctx, token, repo, pr.Number, fmt.Sprintf(
@@ -310,6 +307,11 @@ func (s *Server) closeSuperseded(ctx context.Context, pr store.SupersededPR) {
 	if err != nil {
 		s.log.Warn("commenting on a superseded pull request", "url", pr.URL, "err", err)
 	}
+	if err := s.store.PRSuperseded(ctx, pr.TaskID, pr.Number); err != nil {
+		s.log.Error("recording a superseded pull request", "task", pr.Task, "err", err)
+		return
+	}
+	done()
 	s.log.Info("closed a superseded pull request", "task", pr.Task, "url", pr.URL)
 }
 
