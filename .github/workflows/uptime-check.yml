@@ -4,7 +4,7 @@
 # `uptime`, or comments on the one already open, and fails so GitHub emails
 # about the failed run. When all checks pass again it comments how long the
 # site was down and closes the issue. Caveats are in docs/operations.md.
-name: uptime
+name: uptime-check
 
 on:
   schedule:

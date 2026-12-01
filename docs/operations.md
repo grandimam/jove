@@ -103,7 +103,7 @@ The copy holds real secrets, so delete it when you're done.
 
 ## Uptime monitoring
 
-`.github/workflows/uptime.yml` checks jove.run every 10 minutes from GitHub
+`.github/workflows/uptime-check.yml` checks jove.run every 10 minutes from GitHub
 Actions, which costs nothing for a public repo. It runs
 `deploy/check-uptime.sh --issues`, which checks that:
 
@@ -147,8 +147,8 @@ one every 10 minutes. To stay quiet during planned maintenance, turn the
 workflow off and back on:
 
 ```sh
-gh workflow disable uptime.yml
-gh workflow enable uptime.yml
+gh workflow disable uptime-check.yml
+gh workflow enable uptime-check.yml
 ```
 
 To run the checks yourself:
@@ -157,7 +157,7 @@ To run the checks yourself:
 make uptime                                     # check jove.run; never touches issues
 ./deploy/check-uptime.sh --dry-run              # also print the gh commands it would run
 UPTIME_URL=https://jove.example.com make uptime # check another server
-gh workflow run uptime.yml                      # run the workflow now
+gh workflow run uptime-check.yml                      # run the workflow now
 ```
 
 systemd restarts jove (`Restart=on-failure`) and Caddy (`Restart=always`) if
@@ -176,7 +176,7 @@ first set up and takes effect on the next `make deploy`.
 
   ```sh
   gh workflow list --all          # "disabled_inactivity" means it's off
-  gh workflow enable uptime.yml
+  gh workflow enable uptime-check.yml
   ```
 
 - **Schedules are best effort.** GitHub can delay scheduled runs when Actions

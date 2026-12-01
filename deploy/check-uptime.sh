@@ -8,7 +8,7 @@
 #   ./deploy/check-uptime.sh --issues    ...then open, update or close the alert issue
 #   ./deploy/check-uptime.sh --dry-run   ...printing the gh commands that would change issues
 #
-# The uptime workflow (.github/workflows/uptime.yml) runs it with --issues.
+# The uptime workflow (.github/workflows/uptime-check.yml) runs it with --issues.
 # It exits 0 when every check passes, 1 when a check still fails after its
 # retry and 2 when the alert issue couldn't be updated.
 #
