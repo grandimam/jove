@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # One-time (and safe to re-run) setup of a jove host. Run as root on the
-# host, from a directory containing jove.service, caddy.service and
-# Caddyfile. Tested on Amazon Linux 2023; needs systemd, curl and tar.
+# host, from a directory containing jove.service, caddy.service, Caddyfile
+# and the backup files (backup-setup.sh, jove-backup.sh, jove-backup.service,
+# jove-backup.timer). Tested on Amazon Linux 2023; needs systemd, curl and
+# tar.
 set -euo pipefail
 
 CADDY_VERSION="${CADDY_VERSION:-2.11.9}"
@@ -44,3 +46,6 @@ install -m 644 jove.service  /etc/systemd/system/jove.service
 install -m 644 caddy.service /etc/systemd/system/caddy.service
 systemctl daemon-reload
 systemctl enable --quiet jove caddy
+
+# Daily backups of the database and its key (docs/operations.md).
+bash backup-setup.sh

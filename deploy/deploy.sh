@@ -24,7 +24,8 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local \
 	go build -trimpath -ldflags "-s -w -X jove.run/jove/internal/cli.Version=$version" -o bin/jove-linux-amd64 ./cmd/jove
 
 stage=$(ssh "${ssh_opts[@]}" "$JOVE_DEPLOY_HOST" mktemp -d)
-scp -q "${ssh_opts[@]}" bin/jove-linux-amd64 deploy/setup.sh deploy/jove.service deploy/caddy.service deploy/Caddyfile "$JOVE_DEPLOY_HOST:$stage/"
+scp -q "${ssh_opts[@]}" bin/jove-linux-amd64 deploy/setup.sh deploy/jove.service deploy/caddy.service deploy/Caddyfile \
+	deploy/backup-setup.sh deploy/jove-backup.sh deploy/jove-backup.service deploy/jove-backup.timer "$JOVE_DEPLOY_HOST:$stage/"
 ssh "${ssh_opts[@]}" "$JOVE_DEPLOY_HOST" "set -e
 	cd $stage
 	sudo JOVE_PUBLIC_URL=$JOVE_PUBLIC_URL JOVE_LANDING=$JOVE_LANDING bash setup.sh
