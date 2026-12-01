@@ -172,7 +172,7 @@ func (r *runner) attempt(ctx context.Context, c api.Claim) (api.CompleteRequest,
 	if c.Repo == nil && r.Agent.NeedsRepo() {
 		return api.CompleteRequest{}, errNoRepo
 	}
-	job := agents.Job{Task: c.Task, Prompt: prompt(c.Task, c.Repo)}
+	job := agents.Job{Task: c.Task, Prompt: prompt(c.Task, c.Repo, c.Feedback)}
 	var ws *workspace
 	if c.Repo != nil {
 		branch := c.Repo.DefaultBranch
