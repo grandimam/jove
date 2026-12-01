@@ -239,6 +239,46 @@ type TaskDetail struct {
 	Task
 	AttemptLog []Attempt `json:"attempt_log"`
 	History    []Event   `json:"history"`
+	// Comments is the task's discussion, oldest first, change requests included.
+	Comments []TaskComment `json:"comments"`
+	// Can says what the caller may do with the task.
+	Can TaskAbilities `json:"can"`
+}
+
+// Comment kinds.
+const (
+	CommentNote          = "comment"
+	CommentChangeRequest = "change_request" // feedback that sent a task in review back to the queue
+)
+
+// MaxCommentLen is the longest comment body, in characters.
+const MaxCommentLen = 10000
+
+// TaskComment is a comment on a task, in markdown.
+type TaskComment struct {
+	ID              int64      `json:"id"`
+	Author          string     `json:"author"` // handle
+	AuthorAvatarURL string     `json:"author_avatar_url,omitempty"`
+	Kind            string     `json:"kind"` // see the Comment* constants
+	Body            string     `json:"body"`
+	Attempt         int        `json:"attempt,omitempty"` // change requests: the attempt whose work they asked to change
+	CreatedAt       time.Time  `json:"created_at"`
+	EditedAt        *time.Time `json:"edited_at,omitempty"`
+}
+
+// TaskAbilities says what the caller may do with a task, so clients show
+// only actions that will work. Authors may also edit (while they can still
+// comment) and delete their own comments.
+type TaskAbilities struct {
+	Comment  bool `json:"comment"`  // add comments
+	Review   bool `json:"review"`   // approve or request changes while the task is in review
+	Moderate bool `json:"moderate"` // delete anyone's comment
+}
+
+// CommentRequest adds or edits a comment, or carries the feedback of a
+// change request.
+type CommentRequest struct {
+	Body string `json:"body"`
 }
 
 type Runner struct {
@@ -373,6 +413,11 @@ type Claim struct {
 	// Repo is set when the task's project has a repository: what the runner
 	// needs to clone it. Runners only ever get read access.
 	Repo *RepoAccess `json:"repo,omitempty"`
+	// Feedback is what reviewers asked to change about the task's last
+	// reviewed attempt (the latest one that succeeded), oldest first: the
+	// change requests made since then. Empty on a first attempt or when
+	// nobody requested changes. The agent should address it.
+	Feedback []TaskComment `json:"feedback,omitempty"`
 }
 
 // RepoAccess lets a runner clone one repository: a token that can only read
