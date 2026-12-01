@@ -212,6 +212,9 @@ func (s *Server) withRetries(ctx context.Context, installationID int64, what str
 // waited as long as jove will (see patiently), and asking again sooner than
 // GitHub said only makes it worse.
 func temporary(err error) bool {
+	if errors.As(err, new(*workflowError)) {
+		return false
+	}
 	var ge *github.Error
 	if !errors.As(err, &ge) {
 		return true
@@ -360,7 +363,53 @@ const (
 	stepCommit = "make the commit"
 	stepBranch = "create the branch"
 	stepPull   = "open the pull request"
+	stepCheck  = "check what the change touches"
 )
+
+// workflowDir is where GitHub Actions workflows live.
+const workflowDir = ".github/workflows"
+
+// workflowPaths lists the files under workflowDir a change touches.
+func workflowPaths(files []store.PublishFile) []string {
+	var paths []string
+	for _, f := range files {
+		if f.Path == workflowDir || strings.HasPrefix(f.Path, workflowDir+"/") {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths
+}
+
+// workflowError means a change touches GitHub Actions workflows, which the
+// jove app can't change: GitHub wants the Workflows permission for that.
+type workflowError struct {
+	paths []string
+	err   error // GitHub's refusal, if jove got as far as asking
+}
+
+func (e *workflowError) Error() string {
+	msg := "the jove app can't change GitHub Actions workflows: " + strings.Join(e.paths, ", ")
+	if e.err != nil {
+		msg += " (" + e.err.Error() + ")"
+	}
+	return msg
+}
+
+func (e *workflowError) Unwrap() error { return e.err }
+
+// refusedWorkflow reports whether GitHub refused a write for touching a
+// workflow without the Workflows permission. GitHub doesn't document the
+// answer for its API; a git push gets "refusing to allow a GitHub App to
+// create or update workflow ... without `workflows` permission". So this
+// takes any refusal that mentions workflows.
+func refusedWorkflow(err error) bool {
+	var ge *github.Error
+	if !errors.As(err, &ge) || ge.RateLimited ||
+		!github.HasStatus(err, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity) {
+		return false
+	}
+	return strings.Contains(strings.ToLower(ge.Message+" "+strings.Join(ge.Details, " ")), "workflow")
+}
 
 // publishError is a failed step in opening a pull request.
 type publishError struct {
@@ -378,19 +427,36 @@ func (e *publishError) Unwrap() error { return e.err }
 // previous run left behind is picked up rather than duplicated.
 func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRequest, string, error) {
 	var none github.PullRequest
+	workflows := workflowPaths(p.Files)
 	fail := func(step string, err error) (github.PullRequest, string, error) {
 		var pe *publishError
 		if errors.As(err, &pe) {
 			step, err = pe.step, pe.err
+		}
+		if len(workflows) > 0 && refusedWorkflow(err) {
+			err = &workflowError{paths: workflows, err: err}
+		}
+		if errors.As(err, new(*workflowError)) {
+			// If the owner grants the permission, the next try should see
+			// it, not a cached token from before.
+			s.forgetInstallationToken(p.InstallationID)
 		}
 		return none, "", &publishError{step, err}
 	}
 	if p.InstallationID == 0 {
 		return fail(stepToken, errNotInstalled)
 	}
-	token, err := s.installationToken(ctx, p.InstallationID)
+	access, err := s.installationAccess(ctx, p.InstallationID)
 	if err != nil {
 		return fail(stepToken, err)
+	}
+	token := access.token
+	// GitHub refuses changes to workflows from an app without the Workflows
+	// permission, which jove's doesn't ask for. The token lists what the
+	// installation granted, so jove can say so before writing anything; if
+	// GitHub didn't list it, fail catches the refusal instead.
+	if len(workflows) > 0 && access.perms != nil && access.perms["workflows"] != "write" {
+		return fail(stepCheck, &workflowError{paths: workflows})
 	}
 	// Everything from here on goes by the repository's id, so a rename since
 	// the runner claimed the task doesn't matter.
@@ -588,6 +654,18 @@ func (s *Server) prBody(p store.Publication) string {
 		summary, p.RunnerOwner, p.RunnerName, p.Agent, p.Attempt, p.Owner, p.Project, p.Task, s.taskURL(p))
 }
 
+// pathList names paths for people: up to three, then how many more.
+func pathList(paths []string) string {
+	switch n := len(paths); {
+	case n == 1:
+		return paths[0]
+	case n <= 3:
+		return strings.Join(paths[:n-1], ", ") + " and " + paths[n-1]
+	default:
+		return strings.Join(paths[:3], ", ") + fmt.Sprintf(" and %d more", n-3)
+	}
+}
+
 // explainPublish says, for the task's people, why jove gave up opening a
 // pull request.
 func explainPublish(p store.Publication, err error) string {
@@ -598,6 +676,15 @@ func explainPublish(p store.Publication, err error) string {
 	}
 	if errors.Is(err, errNotInstalled) {
 		return lostAccess(p.Repo, err)
+	}
+	var we *workflowError
+	if errors.As(err, &we) {
+		change := "the change to " + pathList(we.paths) + " needs"
+		if len(we.paths) > 1 {
+			change = "the changes to " + pathList(we.paths) + " need"
+		}
+		return fmt.Sprintf("The jove app can't change GitHub Actions workflows, so jove didn't open this pull request: %s to be made by a person. "+
+			"Or the owner of the jove GitHub app can grant it the Workflows permission (the owner of %s then approves it); then retry the task.", change, p.Repo)
 	}
 	var ge *github.Error
 	switch {

@@ -494,11 +494,11 @@ func (c *Client) Installation(ctx context.Context, appJWT string, id int64) (Ins
 
 // InstallationToken mints a one-hour token for an installation, as the App.
 // It can do everything the App may do on every repository the installation
-// reaches.
-func (c *Client) InstallationToken(ctx context.Context, appJWT string, id int64) (string, time.Time, error) {
+// reaches; its Permissions say what that is.
+func (c *Client) InstallationToken(ctx context.Context, appJWT string, id int64) (AccessToken, error) {
 	var resp AccessToken
 	err := c.api(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), appJWT, nil, &resp)
-	return resp.Token, resp.ExpiresAt, err
+	return resp, err
 }
 
 // TokenScope narrows an installation token to some repositories and

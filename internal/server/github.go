@@ -30,36 +30,45 @@ type tokenCache struct {
 type cachedToken struct {
 	token   string
 	expires time.Time
+	perms   map[string]string // what the installation lets the app do; nil if GitHub didn't say
 }
 
 // installationToken returns a token for acting on an installation's repos.
 func (s *Server) installationToken(ctx context.Context, id int64) (string, error) {
+	t, err := s.installationAccess(ctx, id)
+	return t.token, err
+}
+
+// installationAccess returns a token for acting on an installation's repos,
+// and the permissions it carries.
+func (s *Server) installationAccess(ctx context.Context, id int64) (cachedToken, error) {
 	s.ghTokens.mu.Lock()
 	if t, ok := s.ghTokens.tokens[id]; ok && time.Until(t.expires) > 5*time.Minute {
 		s.ghTokens.mu.Unlock()
-		return t.token, nil
+		return t, nil
 	}
 	s.ghTokens.mu.Unlock()
 
 	app := s.githubApp()
 	if app == nil {
-		return "", errors.New("GitHub isn't connected")
+		return cachedToken{}, errors.New("GitHub isn't connected")
 	}
 	jwt, err := github.AppJWT(*app, time.Now())
 	if err != nil {
-		return "", err
+		return cachedToken{}, err
 	}
-	token, expires, err := s.gh.InstallationToken(ctx, jwt, id)
+	tok, err := s.gh.InstallationToken(ctx, jwt, id)
 	if err != nil {
-		return "", err
+		return cachedToken{}, err
 	}
+	t := cachedToken{tok.Token, tok.ExpiresAt, tok.Permissions}
 	s.ghTokens.mu.Lock()
 	if s.ghTokens.tokens == nil {
 		s.ghTokens.tokens = map[int64]cachedToken{}
 	}
-	s.ghTokens.tokens[id] = cachedToken{token, expires}
+	s.ghTokens.tokens[id] = t
 	s.ghTokens.mu.Unlock()
-	return token, nil
+	return t, nil
 }
 
 // forgetInstallationToken drops a cached token GitHub stopped accepting.

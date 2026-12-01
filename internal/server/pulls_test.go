@@ -548,6 +548,69 @@ func TestRateLimitsAreWaitedOut(t *testing.T) {
 	}
 }
 
+func TestWorkflowChangesFail(t *testing.T) {
+	ctx := context.Background()
+	e := newPREnv(t)
+	e.run(time.Millisecond)
+	withCI := func() *api.Changes {
+		ch := someChanges(e.gh.baseSHA(recipeRepo))
+		ch.Files = append(ch.Files, api.FileChange{Path: ".github/workflows/ci.yml", Mode: "100644", Content: b64("on: push\n")})
+		return ch
+	}
+	wantExplained := func(d api.TaskDetail) {
+		t.Helper()
+		for _, want := range []string{
+			"The jove app can't change GitHub Actions workflows",
+			"the change to .github/workflows/ci.yml needs to be made by a person",
+			"grant it the Workflows permission",
+		} {
+			if !strings.Contains(d.PR.Error, want) {
+				t.Errorf("PR error %q doesn't say %q", d.PR.Error, want)
+			}
+		}
+		if d.Status != api.StatusFailed {
+			t.Errorf("task is %s, want failed so it can be retried", d.Status)
+		}
+	}
+
+	// The installation's token says the app hasn't the Workflows permission:
+	// jove says so before writing anything.
+	e.addTask("Add CI")
+	claim := e.claim()
+	before := e.gh.callCounts()
+	e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: withCI()})
+	wantExplained(e.waitFor(1, "the pull request to fail", prState(api.PRFailed)))
+	for name, n := range e.gh.callCounts() {
+		if n != before[name] && name != "POST access_tokens" {
+			t.Errorf("%d requests to %s before refusing; want none", n-before[name], name)
+		}
+	}
+
+	// If the token doesn't list its permissions, jove finds out from GitHub's
+	// refusal, and says the same, without trying again.
+	e.gh.hidePermissions()
+	e.addTask("Add CI again")
+	claim = e.claim()
+	e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: withCI()})
+	wantExplained(e.waitFor(2, "the pull request to fail", prState(api.PRFailed)))
+	if n := e.gh.count("POST refs"); n != 1 {
+		t.Errorf("tried to create the branch %d times; GitHub's refusal won't change", n)
+	}
+
+	// Once the owner grants the permission, the next try goes through: jove
+	// didn't keep the token from before.
+	e.gh.grantWorkflows()
+	e.addTask("Add CI, with permission")
+	claim = e.claim()
+	e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: withCI()})
+	d := e.waitFor(3, "the pull request to open", prState(api.PROpen))
+	e.gh.inspect(recipeRepo, func(g *fakeGit) {
+		if _, ok := committed(g, d.PR.Branch)[".github/workflows/ci.yml"]; !ok {
+			t.Errorf("the workflow wasn't committed")
+		}
+	})
+}
+
 func TestPublisherResumesAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	e := newPREnv(t)

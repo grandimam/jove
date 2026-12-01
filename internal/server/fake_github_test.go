@@ -43,6 +43,9 @@ type fakeGH struct {
 
 	gitRoot string   // real bare repositories served over HTTP, as <root>/<owner>/<name>.git
 	gitAuth []string // the Authorization header of each git request
+
+	workflows bool // installations granted the app the Workflows permission
+	hidePerms bool // installation tokens come without their permissions
 }
 
 type fakeInst struct {
@@ -103,6 +106,21 @@ func (f *fakeGH) rateLimitNext(endpoint string, times int, retryAfter string) {
 		msg:    "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
 		header: http.Header{"Retry-After": {retryAfter}, "X-Ratelimit-Remaining": {"4990"}},
 	}
+}
+
+// grantWorkflows has every installation grant the app the Workflows
+// permission, which jove's doesn't ask for.
+func (f *fakeGH) grantWorkflows() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.workflows = true
+}
+
+// hidePermissions leaves the permissions out of new installation tokens.
+func (f *fakeGH) hidePermissions() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hidePerms = true
 }
 
 // callTimes is when each request to endpoint came.
@@ -210,6 +228,25 @@ func (g *fakeGit) putTree(files map[string]fakeEntry) string {
 	sha := gitSHA("tree", b.String())
 	g.trees[sha] = files
 	return sha
+}
+
+// workflowChange finds a workflow file that commit changes from its parent:
+// GitHub won't let an app without the Workflows permission put that on a
+// branch.
+func (g *fakeGit) workflowChange(commit string) string {
+	c := g.commits[commit]
+	if len(c.parents) == 0 {
+		return ""
+	}
+	now, before := g.trees[c.tree], g.trees[g.commits[c.parents[0]].tree]
+	for _, files := range []map[string]fakeEntry{now, before} {
+		for p := range files {
+			if strings.HasPrefix(p, ".github/workflows/") && now[p] != before[p] {
+				return p
+			}
+		}
+	}
+	return ""
 }
 
 func (f *fakeGH) newRepo(full string, private bool) github.Repo {
@@ -362,7 +399,15 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		expires := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 		var scope github.TokenScope
 		if r.ContentLength == 0 || json.NewDecoder(r.Body).Decode(&scope) != nil {
-			reply(w, http.StatusCreated, map[string]any{"token": fmt.Sprintf("ghs_%d", id), "expires_at": expires})
+			resp := map[string]any{"token": fmt.Sprintf("ghs_%d", id), "expires_at": expires}
+			if !f.hidePerms {
+				perms := map[string]string{"administration": "write", "contents": "write", "metadata": "read", "pull_requests": "write"}
+				if f.workflows {
+					perms["workflows"] = "write"
+				}
+				resp["permissions"] = perms
+			}
+			reply(w, http.StatusCreated, resp)
 			return
 		}
 		f.scoped = append(f.scoped, scope)
@@ -568,6 +613,13 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		g.commits[sha] = fakeCommit{tree: req.Tree, parents: req.Parents, message: req.Message}
 		reply(w, http.StatusCreated, map[string]string{"sha": sha})
 	})
+	refuseWorkflow := func(w http.ResponseWriter, g *fakeGit, commit string) bool {
+		if p := g.workflowChange(commit); p != "" && !f.workflows {
+			fail(w, http.StatusForbidden, "refusing to allow a GitHub App to create or update workflow `"+p+"` without `workflows` permission")
+			return true
+		}
+		return false
+	}
 	handle("POST /repositories/{id}/git/refs", "POST refs", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
@@ -583,6 +635,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			fail(w, http.StatusUnprocessableEntity, "Reference already exists")
 		case g.commits[req.SHA].tree == "":
 			fail(w, http.StatusUnprocessableEntity, "Object does not exist")
+		case refuseWorkflow(w, g, req.SHA):
 		default:
 			g.refs[ref] = req.SHA
 			reply(w, http.StatusCreated, map[string]any{"ref": req.Ref, "object": map[string]string{"sha": req.SHA}})
@@ -616,6 +669,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			fail(w, http.StatusUnprocessableEntity, "Reference does not exist")
 		case !req.Force && !slices.Contains(g.commits[req.SHA].parents, old):
 			fail(w, http.StatusUnprocessableEntity, "Update is not a fast forward")
+		case refuseWorkflow(w, g, req.SHA):
 		default:
 			g.refs[r.PathValue("ref")] = req.SHA
 			reply(w, http.StatusOK, map[string]any{"ref": "refs/" + r.PathValue("ref"), "object": map[string]string{"sha": req.SHA}})
