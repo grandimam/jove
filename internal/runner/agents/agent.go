@@ -1,5 +1,6 @@
-// Package agents adapts coding agents to the runner. Each agent runs on its
-// owner's machine with its owner's own login; jove never reads that login.
+// Package agents adapts coding agents (Claude Code, Codex, opencode) to the
+// runner. Each agent runs on its owner's machine with its owner's own login;
+// jove never reads that login.
 package agents
 
 import (
@@ -20,6 +21,28 @@ type Agent interface {
 	// project's repository. Every real agent does; the fake one doesn't.
 	NeedsRepo() bool
 	Run(ctx context.Context, job Job, log io.Writer) (Result, error)
+}
+
+// Checker is an agent that can tell whether it's installed.
+type Checker interface {
+	Check() error
+}
+
+// Real lists the real agents, in the order the CLI offers them.
+var Real = []string{"claude", "codex", "opencode"}
+
+// New returns the real agent called name. With trust, the agent may run
+// commands; see each agent's documentation for exactly what that allows.
+func New(name string, trust bool) (Agent, bool) {
+	switch name {
+	case "claude":
+		return &Claude{Trust: trust}, true
+	case "codex":
+		return &Codex{Trust: trust}, true
+	case "opencode":
+		return &Opencode{Trust: trust}, true
+	}
+	return nil, false
 }
 
 // Job is one task for an agent: what to do, and where.
