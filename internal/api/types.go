@@ -572,6 +572,46 @@ type Person struct {
 	Groups      []string  `json:"groups"`    // public groups they belong to
 	Completed   int       `json:"completed"` // tasks their runners finished in public groups
 	CreatedAt   time.Time `json:"created_at"`
+	// Profile is set on someone's profile page: their work that the viewer
+	// can see.
+	Profile *Profile `json:"profile,omitempty"`
+}
+
+// Profile is someone's work as a viewer may see it: in public groups, in
+// groups the viewer belongs to, and (on your own profile) your own projects.
+type Profile struct {
+	Completed int              `json:"completed"` // tasks their runners finished
+	PRsMerged int              `json:"prs_merged"`
+	Agents    []string         `json:"agents"` // the agents their runners used
+	Groups    []ProfileGroup   `json:"groups"`
+	Projects  []ProfileProject `json:"projects"` // most recently worked on first
+	Recent    []ProfileWork    `json:"recent"`   // latest finished tasks first
+}
+
+// ProfileGroup is a group someone belongs to.
+type ProfileGroup struct {
+	Handle      string `json:"handle"`
+	DisplayName string `json:"display_name,omitempty"`
+	Visibility  string `json:"visibility"` // public or private
+	Role        string `json:"role"`
+}
+
+// ProfileProject is a project someone's runners worked on.
+type ProfileProject struct {
+	Project    string    `json:"project"`    // owner/name
+	Visibility string    `json:"visibility"` // public, private, or personal (a project under their own handle)
+	Completed  int       `json:"completed"`
+	LastAt     time.Time `json:"last_at"`
+}
+
+// ProfileWork is a task someone's runner finished.
+type ProfileWork struct {
+	Project    string       `json:"project"`
+	Number     int64        `json:"number"`
+	Title      string       `json:"title"`
+	Visibility string       `json:"visibility"`
+	At         time.Time    `json:"at"`
+	PR         *PullRequest `json:"pr,omitempty"` // the pull request jove opened for it, if any
 }
 
 type CreateProjectRequest struct {

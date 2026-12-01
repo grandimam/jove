@@ -333,18 +333,29 @@ func (s *Store) ExplorePeople(ctx context.Context, query string) ([]api.Person, 
 	return s.queryPeople(ctx, sqlQuery+` ORDER BY 7 DESC, o.handle LIMIT 100`, args...)
 }
 
-// Person returns someone's profile. People who aren't in any public group
-// are visible only to themselves.
+// Person returns someone's profile, with the work the actor can see. It's
+// visible to themselves, to anyone if they're in a public group, and to
+// people who share a group with them.
 func (s *Store) Person(ctx context.Context, actor User, handle string) (api.Person, error) {
-	people, err := s.queryPeople(ctx, personColumns+` WHERE o.handle = ? AND (`+inPublicGroup+` OR o.id = ?)`, handle, actor.ID)
+	people, err := s.queryPeople(ctx, personColumns+` WHERE o.handle = ? AND (`+inPublicGroup+` OR o.id = ? OR `+sharesGroup+`)`,
+		handle, actor.ID, actor.ID)
 	if err != nil {
 		return api.Person{}, err
 	}
 	if len(people) == 0 {
 		return api.Person{}, errorf(ErrNotFound, "no public profile for %q", handle)
 	}
-	return people[0], nil
+	p := people[0]
+	if p.Profile, err = s.profile(ctx, actor, p.Handle); err != nil {
+		return api.Person{}, err
+	}
+	return p, nil
 }
+
+// sharesGroup holds when the person (o) and the actor (?) are in a group
+// together.
+const sharesGroup = `EXISTS (SELECT 1 FROM memberships sa JOIN memberships sb ON sb.group_id = sa.group_id
+	WHERE sa.user_id = o.id AND sb.user_id = ?)`
 
 func (s *Store) queryPeople(ctx context.Context, query string, args ...any) ([]api.Person, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
