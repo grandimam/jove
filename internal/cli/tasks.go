@@ -14,8 +14,9 @@ import (
 )
 
 func taskCmd(g *globals) *cobra.Command {
-	cmd := &cobra.Command{Use: "task", Short: "Add, list, show and cancel tasks"}
+	cmd := &cobra.Command{Use: "task", Short: "Add, list, show, review and cancel tasks"}
 	cmd.AddCommand(taskAddCmd(g), taskListCmd(g), taskShowCmd(g), taskCancelCmd(g), taskRetryCmd(g))
+	cmd.AddCommand(taskCommentCmd(g), taskApproveCmd(g), taskRequestChangesCmd(g))
 	return cmd
 }
 
@@ -163,6 +164,7 @@ func printTask(w io.Writer, t api.TaskDetail) {
 		}
 		tw.Flush()
 	}
+	printComments(w, t.Comments)
 	if len(t.History) > 0 {
 		fmt.Fprintln(w, "\nhistory")
 		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
