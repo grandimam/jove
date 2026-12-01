@@ -1,10 +1,13 @@
 import type {
   AuthStatus,
+  CreateInviteRequest,
   CreateTaskRequest,
   GitHubAccount,
   Group,
   GroupCard,
   Insights,
+  Invite,
+  InvitePreview,
   Me,
   Member,
   Person,
@@ -105,4 +108,15 @@ export const api = {
   },
   projectRunners: (owner: string, project: string) =>
     request<Runner[]>("GET", `${projectPath(owner, project)}/runners`),
+
+  // Members: invite links, roles, removal, handing a group on.
+  invites: (group: string) => request<Invite[]>("GET", `/v1/groups/${enc(group)}/invites`),
+  createInvite: (group: string, req: CreateInviteRequest) => request<Invite>("POST", `/v1/groups/${enc(group)}/invites`, req),
+  revokeInvite: (group: string, id: number) => request<void>("DELETE", `/v1/groups/${enc(group)}/invites/${id}`),
+  invite: (code: string) => request<InvitePreview>("GET", `/v1/invites/${enc(code)}`),
+  acceptInvite: (code: string) => request<Group>("POST", `/v1/invites/${enc(code)}/accept`),
+  setMemberRole: (group: string, handle: string, role: string) =>
+    request<Member>("PATCH", `/v1/groups/${enc(group)}/members/${enc(handle)}`, { role }),
+  removeMember: (group: string, handle: string) => request<void>("DELETE", `/v1/groups/${enc(group)}/members/${enc(handle)}`),
+  transferGroup: (group: string, handle: string) => request<Group>("PUT", `/v1/groups/${enc(group)}/primary-owner`, { handle }),
 }

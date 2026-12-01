@@ -246,3 +246,41 @@ export interface CreateTaskRequest {
   tags?: string[]
   priority?: Priority
 }
+
+export type MemberRole = Exclude<Role, "viewer">
+export type InviteRole = Exclude<MemberRole, "owner">
+
+// Invite is a link that lets people join a group with a role. Its code and
+// url come back only when it's made; the server keeps just a hash.
+export interface Invite {
+  id: number
+  group: string
+  role: InviteRole
+  created_by: string
+  created_at: string
+  expires_at: string
+  max_uses?: number // absent: no limit
+  uses: number
+  code?: string
+  url?: string
+}
+
+export interface CreateInviteRequest {
+  role: InviteRole
+  expires_in?: number // seconds; default 7 days
+  max_uses?: number // 0 or absent: no limit
+}
+
+// InvitePreview is what an invite link shows before it's accepted.
+export interface InvitePreview {
+  group: string
+  display_name?: string
+  description?: string
+  visibility: "private" | "public"
+  members: number
+  people: Member[]
+  role: InviteRole
+  invited_by: Member
+  expires_at: string
+  current_role?: MemberRole // set when the viewer is already in the group
+}
