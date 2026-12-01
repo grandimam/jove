@@ -52,7 +52,7 @@ func (s *Server) repoAccess(ctx context.Context, repo store.ProjectRepo) (*api.R
 	if rp.DefaultBranch == "" {
 		// GitHub lists the repositories a scoped token reaches; ask directly
 		// if this one wasn't there.
-		if rp, err = s.gh.GetRepo(ctx, tok.Token, repo.FullName); err != nil {
+		if rp, err = s.findRepo(ctx, tok.Token, repo.ID, repo.FullName); err != nil {
 			return nil, err
 		}
 	}
@@ -264,22 +264,30 @@ func (s *Server) closeSuperseded(ctx context.Context, pr store.SupersededPR) {
 		done()
 		return
 	}
-	repo, installationID, ok, err := s.store.PRRepo(ctx, pr.TaskID, pr.Number)
+	loc, ok, err := s.store.PRRepo(ctx, pr.TaskID, pr.Number)
 	switch {
 	case err != nil:
 		s.log.Error("finding a superseded pull request's repository", "task", pr.Task, "err", err)
 		return
-	case !ok || installationID == 0:
+	case !ok || loc.InstallationID == 0:
 		s.log.Warn("can't close a superseded pull request: jove no longer has its repository", "task", pr.Task, "url", pr.URL)
 		done()
 		return
 	}
+	installationID, repoID := loc.InstallationID, loc.RepoID
 	err = s.withRetries(ctx, installationID, "closing "+pr.URL, func() error {
 		token, err := s.installationToken(ctx, installationID)
 		if err != nil {
 			return err
 		}
-		err = s.gh.ClosePull(ctx, token, repo, pr.Number)
+		if repoID == 0 {
+			rp, err := s.findRepo(ctx, token, 0, loc.Repo)
+			if err != nil {
+				return err
+			}
+			repoID = rp.ID
+		}
+		err = s.gh.ClosePull(ctx, token, repoID, pr.Number)
 		if github.HasStatus(err, http.StatusUnprocessableEntity) {
 			return errMerged // GitHub won't close a merged pull request
 		}
@@ -300,7 +308,7 @@ func (s *Server) closeSuperseded(ctx context.Context, pr store.SupersededPR) {
 	// following the link finds the reason. A failed comment doesn't stop it.
 	token, err := s.installationToken(ctx, installationID)
 	if err == nil {
-		err = s.gh.Comment(ctx, token, repo, pr.Number, fmt.Sprintf(
+		err = s.gh.Comment(ctx, token, repoID, pr.Number, fmt.Sprintf(
 			"Changes were requested on [%s](%s), so jove closed this pull request. The task's next attempt will open a new one.",
 			pr.Task, s.taskLink(pr.Task)))
 	}
@@ -356,12 +364,14 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 	if err != nil {
 		return fail(stepToken, err)
 	}
-	repo, err := s.gh.GetRepo(ctx, token, p.Repo)
+	// Everything from here on goes by the repository's id, so a rename since
+	// the runner claimed the task doesn't matter.
+	repo, err := s.findRepo(ctx, token, p.RepoID, p.Repo)
 	if err != nil {
 		return fail(stepRepo, err)
 	}
-	full := repo.FullName
-	base, err := s.gh.GetCommit(ctx, token, full, p.BaseSHA)
+	id := repo.ID
+	base, err := s.gh.GetCommit(ctx, token, id, p.BaseSHA)
 	if err != nil {
 		return fail(stepBase, err)
 	}
@@ -372,7 +382,7 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 			// A null SHA deletes the path; GitHub still wants a mode and type.
 			e.Mode = "100644"
 		} else {
-			sha, err := s.gh.CreateBlob(ctx, token, full, f.Content)
+			sha, err := s.gh.CreateBlob(ctx, token, id, f.Content)
 			if err != nil {
 				return fail(stepBlob, err)
 			}
@@ -380,26 +390,27 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 		}
 		entries = append(entries, e)
 	}
-	tree, err := s.gh.CreateTree(ctx, token, full, base.Tree.SHA, entries)
+	tree, err := s.gh.CreateTree(ctx, token, id, base.Tree.SHA, entries)
 	if err != nil {
 		return fail(stepTree, err)
 	}
-	commit, err := s.gh.CreateCommit(ctx, token, full, s.commitMessage(p), tree, []string{p.BaseSHA})
+	commit, err := s.gh.CreateCommit(ctx, token, id, s.commitMessage(p), tree, []string{p.BaseSHA})
 	if err != nil {
 		return fail(stepCommit, err)
 	}
 	branch := branchName(p)
-	if err := s.pushBranch(ctx, token, full, branch, commit, tree); err != nil {
+	if err := s.pushBranch(ctx, token, id, branch, commit, tree); err != nil {
 		return fail(stepBranch, err)
 	}
 	// GitHub merges against the default branch as it is now, so it doesn't
 	// matter if it has moved on since the runner cloned it.
-	pr, err := s.gh.CreatePull(ctx, token, full, github.NewPullRequest{
+	pr, err := s.gh.CreatePull(ctx, token, id, github.NewPullRequest{
 		Title: p.Title, Head: branch, Base: repo.DefaultBranch, Body: s.prBody(p),
 	})
 	if github.HasStatus(err, http.StatusUnprocessableEntity) {
 		// Perhaps a previous run opened it and crashed before recording it.
-		if open, ferr := s.gh.OpenPull(ctx, token, full, branch); ferr == nil && open != nil {
+		owner, _, _ := strings.Cut(repo.FullName, "/") // its owner now
+		if open, ferr := s.gh.OpenPull(ctx, token, id, owner, branch); ferr == nil && open != nil {
 			return *open, branch, nil
 		}
 	}
@@ -409,22 +420,31 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 	return pr, branch, nil
 }
 
+// findRepo looks a repository up by GitHub's id for it, which survives
+// renames and transfers; by name only if jove has no id for it.
+func (s *Server) findRepo(ctx context.Context, token string, id int64, fullName string) (github.Repo, error) {
+	if id == 0 {
+		return s.gh.GetRepo(ctx, token, fullName)
+	}
+	return s.gh.GetRepoByID(ctx, token, id)
+}
+
 // pushBranch points a new branch at commit. If the branch exists, a run that
 // crashed partway left it: it's kept if it already holds the same files, and
 // moved to the new commit otherwise.
-func (s *Server) pushBranch(ctx context.Context, token, repo, branch, commit, tree string) error {
-	err := s.gh.CreateBranch(ctx, token, repo, branch, commit)
+func (s *Server) pushBranch(ctx context.Context, token string, repoID int64, branch, commit, tree string) error {
+	err := s.gh.CreateBranch(ctx, token, repoID, branch, commit)
 	if err == nil || !github.HasStatus(err, http.StatusUnprocessableEntity, http.StatusConflict) {
 		return err
 	}
-	existing, gerr := s.gh.GetBranch(ctx, token, repo, branch)
+	existing, gerr := s.gh.GetBranch(ctx, token, repoID, branch)
 	if gerr != nil {
 		return err
 	}
-	if c, cerr := s.gh.GetCommit(ctx, token, repo, existing); cerr == nil && c.Tree.SHA == tree {
+	if c, cerr := s.gh.GetCommit(ctx, token, repoID, existing); cerr == nil && c.Tree.SHA == tree {
 		return nil
 	}
-	return s.gh.MoveBranch(ctx, token, repo, branch, commit)
+	return s.gh.MoveBranch(ctx, token, repoID, branch, commit)
 }
 
 // branchName is jove/<project>-<task number>, with -<attempt> added after

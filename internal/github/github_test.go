@@ -54,7 +54,7 @@ func TestErrorDetails(t *testing.T) {
 	}))
 	defer ts.Close()
 	c := &Client{APIBase: ts.URL, HTTP: ts.Client()}
-	_, err := c.CreatePull(context.Background(), "t", "o/r", NewPullRequest{})
+	_, err := c.CreatePull(context.Background(), "t", 7, NewPullRequest{})
 	var e *Error
 	if !errors.As(err, &e) || e.Status != 422 || e.Explain() != "A pull request already exists for o:b.; plain" || !HasStatus(err, 404, 422) || HasStatus(err, 404) {
 		t.Fatalf("err = %#v", err)

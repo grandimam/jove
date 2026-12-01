@@ -440,6 +440,35 @@ func TestPublisherResumesAfterRestart(t *testing.T) {
 	}
 }
 
+func TestPublishAfterRename(t *testing.T) {
+	ctx := context.Background()
+	e := newPREnv(t)
+	e.run(10 * time.Millisecond)
+	e.addTask("Add search")
+	claim := e.claim()
+
+	// The repository is renamed while the runner works. jove recorded the old
+	// name at the claim, and the fake has no redirect for it: only GitHub's
+	// id-based paths still reach the repository.
+	e.gh.rename(recipeRepo, "weekend-org/recipes")
+	if _, err := e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: someChanges(e.gh.baseSHA("weekend-org/recipes"))}); err != nil {
+		t.Fatal(err)
+	}
+	d := e.waitFor(1, "the pull request to open", prState(api.PROpen))
+	if d.PR.URL != "https://github.com/weekend-org/recipes/pull/41" {
+		t.Fatalf("PR = %+v", d.PR)
+	}
+
+	// Closing it when changes are requested goes by id too.
+	e.expect("POST", "/v1/projects/weekend/recipe-app/tasks/1/request-changes", api.CommentRequest{Body: "Smaller, please."}, http.StatusOK)
+	e.waitFor(1, "the old pull request to close", prState(api.PRClosed))
+	e.gh.inspect("weekend-org/recipes", func(g *fakeGit) {
+		if len(g.pulls) != 1 || g.pulls[0].State != "closed" || len(g.pulls[0].Comments) != 1 {
+			t.Fatalf("pulls = %+v", g.pulls)
+		}
+	})
+}
+
 func TestRequestChangesClosesTheOldPullRequest(t *testing.T) {
 	ctx := context.Background()
 	e := newPREnv(t)

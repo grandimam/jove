@@ -149,7 +149,7 @@ func TestCompleteWithChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Repo != "weekend-org/recipe-app" || p.InstallationID != 200 || p.BaseSHA != baseSHA || p.Title != "Add search" ||
+	if p.Repo != "weekend-org/recipe-app" || p.RepoID != 1001 || p.InstallationID != 200 || p.BaseSHA != baseSHA || p.Title != "Add search" ||
 		p.Summary != "added search" || p.RunnerOwner != "aisha" || p.RunnerName != "macbook" || p.Agent != "fake" ||
 		p.Owner != "weekend-hackers" || p.Project != "recipe-app" || p.Task != task.Number || p.Attempt != 1 || !p.Current {
 		t.Fatalf("publication = %+v", p)
@@ -412,11 +412,11 @@ func TestRequestChangesSupersedesJovesPR(t *testing.T) {
 		if err != nil || len(prs) != 1 || prs[0].Number != 1 {
 			t.Fatalf("superseded = %+v, %v", prs, err)
 		}
-		repo, inst, ok, err := s.PRRepo(ctx, prs[0].TaskID, prs[0].Number)
-		if err != nil || !ok || repo != "weekend-org/recipe-app" || inst != 200 {
-			t.Fatalf("PRRepo = %q %d %v %v", repo, inst, ok, err)
+		loc, ok, err := s.PRRepo(ctx, prs[0].TaskID, prs[0].Number)
+		if err != nil || !ok || loc != (PRLocation{Repo: "weekend-org/recipe-app", RepoID: 1001, InstallationID: 200}) {
+			t.Fatalf("PRRepo = %+v %v %v", loc, ok, err)
 		}
-		if _, _, ok, _ := s.PRRepo(ctx, prs[0].TaskID, 99); ok {
+		if _, ok, _ := s.PRRepo(ctx, prs[0].TaskID, 99); ok {
 			t.Fatal("PRRepo found a pull request jove didn't open")
 		}
 

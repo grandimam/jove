@@ -20,6 +20,7 @@ type Publication struct {
 	RunnerName     string
 	Agent          string
 	Repo           string // owner/name on GitHub, as it was when the runner claimed the task
+	RepoID         int64  // GitHub's id for the repository, which survives renames
 	InstallationID int64  // 0 if the GitHub App has been uninstalled since
 	BaseSHA        string
 	Files          []PublishFile
@@ -68,7 +69,7 @@ func (s *Store) Publication(ctx context.Context, attemptID int64) (Publication, 
 	p := Publication{AttemptID: attemptID}
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.number, po.handle, pr.name, t.number, t.title, a.summary, ru.handle, r.name, r.agent,
-		       a.github_repo, COALESCE(a.github_installation_id, 0), a.base_sha,
+		       a.github_repo, COALESCE(a.github_repo_id, 0), COALESCE(a.github_installation_id, 0), a.base_sha,
 		       t.status = 'review' AND a.id = `+latestSuccess("t.id")+`, t.status
 		FROM task_attempts a
 		JOIN tasks t ON t.id = a.task_id
@@ -78,7 +79,7 @@ func (s *Store) Publication(ctx context.Context, attemptID int64) (Publication, 
 		JOIN owners ru ON ru.id = r.user_id
 		WHERE a.id = ? AND a.pr_state = 'opening'`, attemptID).Scan(
 		&p.Attempt, &p.Owner, &p.Project, &p.Task, &p.Title, &p.Summary, &p.RunnerOwner, &p.RunnerName, &p.Agent,
-		&p.Repo, &p.InstallationID, &p.BaseSHA, &p.Current, &p.TaskStatus)
+		&p.Repo, &p.RepoID, &p.InstallationID, &p.BaseSHA, &p.Current, &p.TaskStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Publication{}, errorf(ErrNotFound, "attempt %d has no pull request waiting to be opened", attemptID)
 	}
@@ -141,17 +142,24 @@ func (s *Store) PROpened(ctx context.Context, attemptID int64, number int, url, 
 	return superseded, err
 }
 
+// PRLocation is where a task's pull request lives on GitHub.
+type PRLocation struct {
+	Repo           string // owner/name, as it was when the runner claimed the task
+	RepoID         int64  // GitHub's id for the repository, which survives renames
+	InstallationID int64  // 0 if the GitHub App has been uninstalled since
+}
+
 // PRRepo finds where a task's pull request lives: the repository, and the
 // GitHub App installation, of the attempt that opened it. ok is false if no
 // attempt of the task opened a pull request with that number.
-func (s *Store) PRRepo(ctx context.Context, taskID int64, number int) (repo string, installationID int64, ok bool, err error) {
+func (s *Store) PRRepo(ctx context.Context, taskID int64, number int) (loc PRLocation, ok bool, err error) {
 	err = s.db.QueryRowContext(ctx, `
-		SELECT github_repo, COALESCE(github_installation_id, 0) FROM task_attempts
-		WHERE task_id = ? AND pr_number = ? ORDER BY id DESC LIMIT 1`, taskID, number).Scan(&repo, &installationID)
+		SELECT github_repo, COALESCE(github_repo_id, 0), COALESCE(github_installation_id, 0) FROM task_attempts
+		WHERE task_id = ? AND pr_number = ? ORDER BY id DESC LIMIT 1`, taskID, number).Scan(&loc.Repo, &loc.RepoID, &loc.InstallationID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, false, nil
+		return PRLocation{}, false, nil
 	}
-	return repo, installationID, err == nil, err
+	return loc, err == nil, err
 }
 
 // PRSuperseded records that jove closed a task's pull request on GitHub

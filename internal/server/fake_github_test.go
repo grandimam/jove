@@ -118,6 +118,25 @@ func (f *fakeGH) repoID(full string) int64 {
 	return f.repo(full).repo.ID
 }
 
+// rename renames a repository on GitHub, keeping its id. Its old name is
+// gone at once: nothing redirects.
+func (f *fakeGH) rename(old, full string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g := f.repo(old)
+	delete(f.git, strings.ToLower(old))
+	delete(f.exists, strings.ToLower(old))
+	g.repo.FullName, g.repo.HTMLURL = full, "https://github.com/"+full
+	f.git[strings.ToLower(full)] = g
+	f.exists[strings.ToLower(full)] = true
+	for _, in := range f.insts {
+		if _, ok := in.repos[strings.ToLower(old)]; ok {
+			delete(in.repos, strings.ToLower(old))
+			in.repos[strings.ToLower(full)] = g.repo
+		}
+	}
+}
+
 // inspect runs fn on a repository's git data, holding the lock.
 func (f *fakeGH) inspect(full string, fn func(g *fakeGit)) {
 	f.mu.Lock()
@@ -248,16 +267,28 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			h(w, r)
 		})
 	}
-	// writable finds the repository a write goes to: a full installation
-	// token for an installation that reaches it.
+	// byID finds the repository /repositories/{id} names among those an
+	// installation reaches.
+	byID := func(in *fakeInst, r *http.Request) (github.Repo, bool) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		for _, rp := range in.repos {
+			if rp.ID == id {
+				return rp, true
+			}
+		}
+		return github.Repo{}, false
+	}
+	// writable finds the repository a write goes to, by its id (jove never
+	// writes by name, which a rename changes): a full installation token for
+	// an installation that reaches it.
 	writable := func(w http.ResponseWriter, r *http.Request) *fakeGit {
 		in, scoped := auth(r)
-		full := strings.ToLower(r.PathValue("owner") + "/" + r.PathValue("name"))
 		if in == nil {
 			fail(w, http.StatusUnauthorized, "Bad credentials")
 			return nil
 		}
-		if _, ok := in.repos[full]; !ok {
+		rp, ok := byID(in, r)
+		if !ok {
 			fail(w, http.StatusNotFound, "Not Found")
 			return nil
 		}
@@ -265,7 +296,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			fail(w, http.StatusForbidden, "Resource not accessible by integration")
 			return nil
 		}
-		return f.git[full]
+		return f.repo(rp.FullName)
 	}
 	create := func(w http.ResponseWriter, account string, req github.NewRepo) {
 		full := account + "/" + req.Name
@@ -362,6 +393,19 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		}
 		json.NewEncoder(w).Encode(rp)
 	})
+	handle("GET /repositories/{id}", "GET repo", func(w http.ResponseWriter, r *http.Request) {
+		in, scoped := auth(r)
+		if in == nil {
+			fail(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		rp, ok := byID(in, r)
+		if !ok || scoped != 0 && scoped != rp.ID {
+			fail(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		json.NewEncoder(w).Encode(rp)
+	})
 	handle("POST /orgs/{org}/repos", "POST org repos", func(w http.ResponseWriter, r *http.Request) {
 		in, scoped := auth(r)
 		if in == nil || scoped != 0 || !strings.EqualFold(in.Account.Login, r.PathValue("org")) {
@@ -383,7 +427,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 	})
 
 	// Git data.
-	handle("POST /repos/{owner}/{name}/git/blobs", "POST blobs", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /repositories/{id}/git/blobs", "POST blobs", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -399,7 +443,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		g.blobs[sha] = content
 		reply(w, http.StatusCreated, map[string]string{"sha": sha, "url": "https://api.github.com/blobs/" + sha})
 	})
-	handle("GET /repos/{owner}/{name}/git/commits/{sha}", "GET commit", func(w http.ResponseWriter, r *http.Request) {
+	handle("GET /repositories/{id}/git/commits/{sha}", "GET commit", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -411,7 +455,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		}
 		reply(w, http.StatusOK, map[string]any{"sha": r.PathValue("sha"), "tree": map[string]string{"sha": c.tree}, "message": c.message})
 	})
-	handle("POST /repos/{owner}/{name}/git/trees", "POST trees", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /repositories/{id}/git/trees", "POST trees", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -456,7 +500,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		}
 		reply(w, http.StatusCreated, map[string]string{"sha": g.putTree(files)})
 	})
-	handle("POST /repos/{owner}/{name}/git/commits", "POST commits", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /repositories/{id}/git/commits", "POST commits", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -482,7 +526,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		g.commits[sha] = fakeCommit{tree: req.Tree, parents: req.Parents, message: req.Message}
 		reply(w, http.StatusCreated, map[string]string{"sha": sha})
 	})
-	handle("POST /repos/{owner}/{name}/git/refs", "POST refs", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /repositories/{id}/git/refs", "POST refs", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -502,7 +546,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			reply(w, http.StatusCreated, map[string]any{"ref": req.Ref, "object": map[string]string{"sha": req.SHA}})
 		}
 	})
-	handle("GET /repos/{owner}/{name}/git/ref/{ref...}", "GET ref", func(w http.ResponseWriter, r *http.Request) {
+	handle("GET /repositories/{id}/git/ref/{ref...}", "GET ref", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -514,7 +558,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		}
 		reply(w, http.StatusOK, map[string]any{"ref": "refs/" + r.PathValue("ref"), "object": map[string]string{"sha": sha, "type": "commit"}})
 	})
-	handle("PATCH /repos/{owner}/{name}/git/refs/{ref...}", "PATCH ref", func(w http.ResponseWriter, r *http.Request) {
+	handle("PATCH /repositories/{id}/git/refs/{ref...}", "PATCH ref", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -537,7 +581,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 	})
 
 	// Pull requests.
-	handle("POST /repos/{owner}/{name}/pulls", "POST pulls", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /repositories/{id}/pulls", "POST pulls", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -570,7 +614,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		fail(w, http.StatusNotFound, "Not Found")
 		return nil
 	}
-	handle("PATCH /repos/{owner}/{name}/pulls/{number}", "PATCH pull", func(w http.ResponseWriter, r *http.Request) {
+	handle("PATCH /repositories/{id}/pulls/{number}", "PATCH pull", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -590,7 +634,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		}
 		reply(w, http.StatusOK, github.PullRequest{Number: p.Number, State: p.State})
 	})
-	handle("POST /repos/{owner}/{name}/issues/{number}/comments", "POST comment", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /repositories/{id}/issues/{number}/comments", "POST comment", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return
@@ -604,7 +648,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		p.Comments = append(p.Comments, req.Body)
 		reply(w, http.StatusCreated, map[string]any{"id": len(p.Comments), "body": req.Body})
 	})
-	handle("GET /repos/{owner}/{name}/pulls", "GET pulls", func(w http.ResponseWriter, r *http.Request) {
+	handle("GET /repositories/{id}/pulls", "GET pulls", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {
 			return

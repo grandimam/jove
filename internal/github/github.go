@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -442,11 +443,24 @@ func (c *Client) InstallationRepos(ctx context.Context, installationToken string
 	return all, nil
 }
 
-// GetRepo fetches a repository with the given token.
+// GetRepo fetches a repository by owner/name with the given token.
 func (c *Client) GetRepo(ctx context.Context, token, fullName string) (Repo, error) {
 	var r Repo
 	return r, c.api(ctx, http.MethodGet, "/repos/"+fullName, token, nil, &r)
 }
+
+// GetRepoByID fetches a repository by GitHub's id for it, which stays the
+// same when the repository is renamed or transferred.
+func (c *Client) GetRepoByID(ctx context.Context, token string, id int64) (Repo, error) {
+	var r Repo
+	return r, c.api(ctx, http.MethodGet, repoPath(id), token, nil, &r)
+}
+
+// repoPath is the API path of a repository by its id. GitHub answers
+// /repositories/{id}/... just as it does /repos/{owner}/{name}/..., and the
+// id survives renames: a write to the old name gets a redirect, which HTTP
+// clients follow as a GET, or a 404 once someone reuses the name.
+func repoPath(id int64) string { return "/repositories/" + strconv.FormatInt(id, 10) }
 
 // NewRepo is a repository to create.
 type NewRepo struct {
@@ -472,16 +486,16 @@ func (c *Client) CreateUserRepo(ctx context.Context, userToken string, r NewRepo
 
 // The calls below build a commit without a clone, through GitHub's git data
 // API, and open a pull request with it. They take an installation token with
-// contents: write (and pull_requests: write for pulls), and a repository as
-// owner/name.
+// contents: write (and pull_requests: write for pulls), and the repository's
+// id (see repoPath).
 
 // CreateBlob stores a file's content in the repository and returns its SHA.
-func (c *Client) CreateBlob(ctx context.Context, token, repo string, content []byte) (string, error) {
+func (c *Client) CreateBlob(ctx context.Context, token string, repoID int64, content []byte) (string, error) {
 	var resp struct {
 		SHA string `json:"sha"`
 	}
 	in := map[string]string{"content": base64.StdEncoding.EncodeToString(content), "encoding": "base64"}
-	return resp.SHA, c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/blobs", token, in, &resp)
+	return resp.SHA, c.api(ctx, http.MethodPost, repoPath(repoID)+"/git/blobs", token, in, &resp)
 }
 
 // Commit is a git commit object.
@@ -494,9 +508,9 @@ type Commit struct {
 }
 
 // GetCommit fetches a commit object by its full SHA.
-func (c *Client) GetCommit(ctx context.Context, token, repo, sha string) (Commit, error) {
+func (c *Client) GetCommit(ctx context.Context, token string, repoID int64, sha string) (Commit, error) {
 	var out Commit
-	return out, c.api(ctx, http.MethodGet, "/repos/"+repo+"/git/commits/"+url.PathEscape(sha), token, nil, &out)
+	return out, c.api(ctx, http.MethodGet, repoPath(repoID)+"/git/commits/"+url.PathEscape(sha), token, nil, &out)
 }
 
 // TreeEntry is one path in a new tree. A nil SHA deletes the path from the
@@ -511,7 +525,7 @@ type TreeEntry struct {
 
 // CreateTree makes a tree from baseTree with entries applied, and returns
 // its SHA.
-func (c *Client) CreateTree(ctx context.Context, token, repo, baseTree string, entries []TreeEntry) (string, error) {
+func (c *Client) CreateTree(ctx context.Context, token string, repoID int64, baseTree string, entries []TreeEntry) (string, error) {
 	var resp struct {
 		SHA string `json:"sha"`
 	}
@@ -519,12 +533,12 @@ func (c *Client) CreateTree(ctx context.Context, token, repo, baseTree string, e
 		BaseTree string      `json:"base_tree"`
 		Tree     []TreeEntry `json:"tree"`
 	}{baseTree, entries}
-	return resp.SHA, c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/trees", token, in, &resp)
+	return resp.SHA, c.api(ctx, http.MethodPost, repoPath(repoID)+"/git/trees", token, in, &resp)
 }
 
 // CreateCommit makes a commit of tree on top of parents and returns its SHA.
 // GitHub records the App as its author.
-func (c *Client) CreateCommit(ctx context.Context, token, repo, message, tree string, parents []string) (string, error) {
+func (c *Client) CreateCommit(ctx context.Context, token string, repoID int64, message, tree string, parents []string) (string, error) {
 	var resp struct {
 		SHA string `json:"sha"`
 	}
@@ -533,31 +547,31 @@ func (c *Client) CreateCommit(ctx context.Context, token, repo, message, tree st
 		Tree    string   `json:"tree"`
 		Parents []string `json:"parents"`
 	}{message, tree, parents}
-	return resp.SHA, c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/commits", token, in, &resp)
+	return resp.SHA, c.api(ctx, http.MethodPost, repoPath(repoID)+"/git/commits", token, in, &resp)
 }
 
 // GetBranch returns the SHA a branch points at.
-func (c *Client) GetBranch(ctx context.Context, token, repo, branch string) (string, error) {
+func (c *Client) GetBranch(ctx context.Context, token string, repoID int64, branch string) (string, error) {
 	var resp struct {
 		Object struct {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	return resp.Object.SHA, c.api(ctx, http.MethodGet, "/repos/"+repo+"/git/ref/heads/"+branch, token, nil, &resp)
+	return resp.Object.SHA, c.api(ctx, http.MethodGet, repoPath(repoID)+"/git/ref/heads/"+branch, token, nil, &resp)
 }
 
 // CreateBranch points a new branch at sha. GitHub refuses (422) if the
 // branch exists.
-func (c *Client) CreateBranch(ctx context.Context, token, repo, branch, sha string) error {
+func (c *Client) CreateBranch(ctx context.Context, token string, repoID int64, branch, sha string) error {
 	in := map[string]string{"ref": "refs/heads/" + branch, "sha": sha}
-	return c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/refs", token, in, nil)
+	return c.api(ctx, http.MethodPost, repoPath(repoID)+"/git/refs", token, in, nil)
 }
 
 // MoveBranch points an existing branch at sha, even if that isn't a
 // fast-forward.
-func (c *Client) MoveBranch(ctx context.Context, token, repo, branch, sha string) error {
+func (c *Client) MoveBranch(ctx context.Context, token string, repoID int64, branch, sha string) error {
 	in := map[string]any{"sha": sha, "force": true}
-	return c.api(ctx, http.MethodPatch, "/repos/"+repo+"/git/refs/heads/"+branch, token, in, nil)
+	return c.api(ctx, http.MethodPatch, repoPath(repoID)+"/git/refs/heads/"+branch, token, in, nil)
 }
 
 // PullRequest is a pull request as jove uses it.
@@ -577,30 +591,30 @@ type NewPullRequest struct {
 
 // CreatePull opens a pull request. GitHub refuses (422) if one is already
 // open from the same branch.
-func (c *Client) CreatePull(ctx context.Context, token, repo string, pr NewPullRequest) (PullRequest, error) {
+func (c *Client) CreatePull(ctx context.Context, token string, repoID int64, pr NewPullRequest) (PullRequest, error) {
 	var out PullRequest
-	return out, c.api(ctx, http.MethodPost, "/repos/"+repo+"/pulls", token, pr, &out)
+	return out, c.api(ctx, http.MethodPost, repoPath(repoID)+"/pulls", token, pr, &out)
 }
 
 // ClosePull closes a pull request without merging it. GitHub refuses (422)
 // to close one that's already merged.
-func (c *Client) ClosePull(ctx context.Context, token, repo string, number int) error {
+func (c *Client) ClosePull(ctx context.Context, token string, repoID int64, number int) error {
 	in := map[string]string{"state": "closed"}
-	return c.api(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), token, in, nil)
+	return c.api(ctx, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", repoPath(repoID), number), token, in, nil)
 }
 
 // Comment adds a comment to an issue or pull request.
-func (c *Client) Comment(ctx context.Context, token, repo string, number int, body string) error {
+func (c *Client) Comment(ctx context.Context, token string, repoID int64, number int, body string) error {
 	in := map[string]string{"body": body}
-	return c.api(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", repo, number), token, in, nil)
+	return c.api(ctx, http.MethodPost, fmt.Sprintf("%s/issues/%d/comments", repoPath(repoID), number), token, in, nil)
 }
 
-// OpenPull finds the open pull request from branch, if there is one.
-func (c *Client) OpenPull(ctx context.Context, token, repo, branch string) (*PullRequest, error) {
-	owner, _, _ := strings.Cut(repo, "/")
+// OpenPull finds the open pull request from branch, if there is one. GitHub
+// filters by owner:branch, so it needs the repository owner's current login.
+func (c *Client) OpenPull(ctx context.Context, token string, repoID int64, owner, branch string) (*PullRequest, error) {
 	q := url.Values{"head": {owner + ":" + branch}, "state": {"open"}}
 	var list []PullRequest
-	if err := c.api(ctx, http.MethodGet, "/repos/"+repo+"/pulls?"+q.Encode(), token, nil, &list); err != nil {
+	if err := c.api(ctx, http.MethodGet, repoPath(repoID)+"/pulls?"+q.Encode(), token, nil, &list); err != nil {
 		return nil, err
 	}
 	if len(list) == 0 {
