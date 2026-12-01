@@ -80,9 +80,18 @@ var claudeHosts = []string{"api.anthropic.com", "platform.claude.com"}
 // the login. The scratch home means your settings, hooks, MCP servers and
 // CLAUDE.md aren't loaded and can't be changed.
 func (c *Claude) sandboxSetup(box *Box) (*setup, error) {
+	// Claude Code keeps its temporary files in /tmp/claude-<uid> whatever
+	// TMPDIR says. On macOS the sandbox hides /tmp, and once the member has
+	// run claude there, that directory exists: mkdir fails with EEXIST and
+	// the sandbox refuses the stat that would show it's a directory. So it
+	// gets a private one in the scratch home instead.
+	tmp := filepath.Join(box.Home, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("couldn't create claude's temporary directory in the sandbox: %w", err)
+	}
 	st := &setup{
 		args:  c.sandboxArgs(),
-		env:   []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1"},
+		env:   []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_TMPDIR=" + tmp},
 		hosts: claudeHosts,
 		roots: []string{filepath.Join(box.userHome(), ".local", "share", "claude")}, // the native installer
 	}

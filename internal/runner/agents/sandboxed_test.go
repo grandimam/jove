@@ -171,10 +171,14 @@ func checkSpec(t *testing.T, h *fakeHome, spec sandbox.Spec, command, env, readO
 func TestClaudeSandboxSpec(t *testing.T) {
 	args := []string{"--print", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
 		"--permission-mode", "bypassPermissions", "--no-session-persistence"}
-	env := []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1"}
+	envFor := func(h *fakeHome) []string {
+		return []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1",
+			"CLAUDE_CODE_TMPDIR=" + filepath.Join(h.scratch, "tmp")}
+	}
 
 	t.Run("token", func(t *testing.T) {
 		h := newFakeHome(t)
+		env := envFor(h)
 		link, target := h.install(".local/bin/claude", ".local/share/claude/versions/9.9.9", "#!/bin/sh\n")
 		h.env["CLAUDE_CODE_OAUTH_TOKEN"] = "sk-ant-oat01-test-token-0123456789"
 		box := h.box("darwin")
@@ -206,11 +210,14 @@ func TestClaudeSandboxSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if fi, err := os.Stat(filepath.Join(h.scratch, "tmp")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+			t.Errorf("claude's temporary directory: %v, %v", fi, err)
+		}
 		spec, err := sandboxSpec(h.clone, box, link, st, "the prompt")
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkSpec(t, h, spec, append([]string{link}, args...), h.wantEnv(filepath.Dir(link), env...),
+		checkSpec(t, h, spec, append([]string{link}, args...), h.wantEnv(filepath.Dir(link), envFor(h)...),
 			programPaths(link, target), []string{"api.anthropic.com", "platform.claude.com"}, true)
 		got, err := os.Readlink(filepath.Join(h.scratch, "Library", "Keychains"))
 		if err != nil || got != filepath.Join(h.dir, "Library", "Keychains") {
