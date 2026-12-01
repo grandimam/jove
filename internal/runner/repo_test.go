@@ -279,13 +279,13 @@ func TestRunnerCleansUpAfterAFailedAgent(t *testing.T) {
 
 func TestRunnerNotesWhatItLeftOut(t *testing.T) {
 	url, _ := newRemote(t, startFiles)
-	agent := &editor{t: t, do: func(dir string) error { return os.Symlink("README.md", filepath.Join(dir, "link")) }}
+	agent := &editor{t: t, do: func(dir string) error { return os.Symlink("../../outside", filepath.Join(dir, "link")) }}
 	f, out := runOne(t, Config{Agent: agent}, claimFor(url))
 	req := f.result(t)
-	if req.Summary != "Edited a few files.\n\njove left out changes it can't send yet: link (a symbolic link)." || len(req.Changes.Files) != 0 {
+	if req.Summary != "Edited a few files.\n\njove left out changes it can't send yet: link (a symbolic link that points outside the repository)." || len(req.Changes.Files) != 0 {
 		t.Errorf("result = %+v", req)
 	}
-	if !strings.Contains(out, "left out what jove can't send yet: link (a symbolic link)") {
+	if !strings.Contains(out, "left out what jove can't send yet: link (a symbolic link that points outside the repository)") {
 		t.Errorf("output:\n%s", out)
 	}
 }

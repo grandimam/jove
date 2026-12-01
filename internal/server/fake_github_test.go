@@ -513,7 +513,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			sha, present := e["sha"]
 			content, inline := e["content"]
 			switch {
-			case present == inline || e["type"] != "blob" || (mode != "100644" && mode != "100755"):
+			case present == inline || e["type"] != "blob" || (mode != "100644" && mode != "100755" && mode != "120000"):
 				fail(w, http.StatusUnprocessableEntity, "Invalid tree info")
 				return
 			case inline:

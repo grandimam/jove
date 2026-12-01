@@ -4,6 +4,7 @@ package api
 
 import (
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -473,12 +474,49 @@ type Changes struct {
 	Diff    string       `json:"diff"` // unified diff of the same changes, for review in jove
 }
 
-// FileChange is one file in Changes.
+// FileChange is one file in Changes. Mode is git's: "100644" for a file,
+// "100755" for an executable, or "120000" for a symbolic link, whose Content
+// is its target (see LinkProblem). Nested repositories (160000) can't be
+// sent.
 type FileChange struct {
 	Path    string `json:"path"`              // slash-separated, relative to the repository root
-	Mode    string `json:"mode,omitempty"`    // "100644" or "100755"; empty when Deleted
-	Content string `json:"content,omitempty"` // the whole new file, base64
+	Mode    string `json:"mode,omitempty"`    // "100644", "100755" or "120000"; empty when Deleted
+	Content string `json:"content,omitempty"` // the whole new file (or a link's target), base64
 	Deleted bool   `json:"deleted,omitempty"`
+}
+
+// LinkProblem says what's wrong with a symbolic link at path (relative to
+// the repository root) pointing at target, as a phrase like "points
+// outside the repository", or returns "" if jove commits it. The target
+// must be a relative path that, resolved from the link's directory, stays
+// inside the repository and out of .git. It's resolved as written; jove
+// doesn't follow other links on the way.
+func LinkProblem(path, target string) string {
+	switch {
+	case target == "":
+		return "has no target"
+	case len(target) > 4096:
+		return "has a target longer than 4096 bytes"
+	case strings.ContainsAny(target, "\x00\\"):
+		return "has a NUL or a backslash in its target"
+	case strings.HasPrefix(target, "/"), len(target) >= 2 && target[1] == ':': // or C: on Windows
+		return "points to an absolute path"
+	}
+	depth := strings.Count(path, "/") // how far below the root the link's directory is
+	for _, part := range strings.Split(target, "/") {
+		switch {
+		case part == "" || part == ".":
+		case part == "..":
+			if depth--; depth < 0 {
+				return "points outside the repository"
+			}
+		case strings.EqualFold(part, ".git"):
+			return "points into .git"
+		default:
+			depth++
+		}
+	}
+	return ""
 }
 
 // Limits on what a runner may send back.

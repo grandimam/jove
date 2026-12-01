@@ -106,8 +106,9 @@ type collected struct {
 
 // collect finds every file the agent added, changed or deleted relative to
 // the base commit, as git would commit it: .gitignore is respected, and
-// .git never is. File types the contract can't carry (symbolic links,
-// nested repositories) are left out and listed instead.
+// .git never is. Symbolic links go as git stores them, their target as the
+// content. What the contract can't carry (nested repositories, links that
+// point outside the repository) is left out and listed instead.
 func (w *workspace) collect(ctx context.Context, lim limits) (*collected, error) {
 	res := &collected{}
 	var err error
@@ -125,7 +126,13 @@ func (w *workspace) collect(ctx context.Context, lim limits) (*collected, error)
 	var keep []entry
 	var unstage []byte
 	for _, e := range entries {
-		if why := e.unsupported(); why != "" {
+		why := e.unsupported()
+		if why == "" && e.mode == modeSymlink && e.status != 'D' {
+			if why, err = w.linkProblem(ctx, e); err != nil {
+				return nil, err
+			}
+		}
+		if why != "" {
 			res.left = append(res.left, fmt.Sprintf("%s (%s)", e.path, why))
 			unstage = append(append(unstage, e.path...), 0)
 			continue
@@ -183,6 +190,7 @@ type entry struct {
 const (
 	modeFile       = "100644"
 	modeExecutable = "100755"
+	modeSymlink    = "120000"
 )
 
 func (e entry) unsupported() string {
@@ -193,14 +201,25 @@ func (e entry) unsupported() string {
 		return "it's inside a .git directory"
 	case e.status == 'D':
 		return ""
-	case e.mode == "120000":
-		return "a symbolic link"
 	case e.mode == "160000":
 		return "a nested git repository"
-	case e.mode != modeFile && e.mode != modeExecutable:
+	case e.mode != modeFile && e.mode != modeExecutable && e.mode != modeSymlink:
 		return "an unsupported file type"
 	}
 	return ""
+}
+
+// linkProblem reads a symbolic link's target from git's index and says why
+// the server won't take it (see api.LinkProblem), or returns "".
+func (w *workspace) linkProblem(ctx context.Context, e entry) (string, error) {
+	target, err := w.git(ctx, nil, "cat-file", "blob", e.blobSHA)
+	if err != nil {
+		return "", fmt.Errorf("couldn't read the symbolic link %s: %w", e.path, err)
+	}
+	if problem := api.LinkProblem(e.path, string(target)); problem != "" {
+		return "a symbolic link that " + problem, nil
+	}
+	return "", nil
 }
 
 func hasGitDir(path string) bool {

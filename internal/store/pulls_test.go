@@ -201,7 +201,7 @@ func TestValidateChanges(t *testing.T) {
 		"nul":            {BaseSHA: baseSHA, Files: []api.FileChange{file("a\x00b")}},
 		"empty path":     {BaseSHA: baseSHA, Files: []api.FileChange{file("")}},
 		"twice":          {BaseSHA: baseSHA, Files: []api.FileChange{file("a"), file("a")}},
-		"symlink":        {BaseSHA: baseSHA, Files: []api.FileChange{{Path: "a", Mode: "120000", Content: b64("b")}}},
+		"submodule":      {BaseSHA: baseSHA, Files: []api.FileChange{{Path: "a", Mode: "160000", Content: b64("b")}}},
 		"no mode":        {BaseSHA: baseSHA, Files: []api.FileChange{{Path: "a", Content: b64("b")}}},
 		"deleted mode":   {BaseSHA: baseSHA, Files: []api.FileChange{{Path: "a", Mode: "100644", Deleted: true}}},
 		"deleted body":   {BaseSHA: baseSHA, Files: []api.FileChange{{Path: "a", Content: b64("b"), Deleted: true}}},
@@ -223,10 +223,48 @@ func TestValidateChanges(t *testing.T) {
 		{Path: "bin/run", Mode: "100755", Content: b64("#!/bin/sh\n")},
 		{Path: ".github/x.gitignore", Mode: "100644"}, // an empty file
 		{Path: "docs/old.md", Deleted: true},
+		{Path: "docs/latest", Mode: "120000", Content: b64("../README.md")},
 	}}
 	got, err := validateChanges(&ok)
-	if err != nil || got.baseSHA != baseSHA || len(got.files) != 3 || string(got.files[0].content) != "#!/bin/sh\n" || len(got.files[1].content) != 0 {
+	if err != nil || got.baseSHA != baseSHA || len(got.files) != 4 || string(got.files[0].content) != "#!/bin/sh\n" || len(got.files[1].content) != 0 ||
+		got.files[3].mode != "120000" || string(got.files[3].content) != "../README.md" {
 		t.Fatalf("valid changes = %+v, %v", got, err)
+	}
+
+	// Symbolic links must point somewhere inside the repository, resolved
+	// from the link's own directory.
+	link := func(path, target string) error {
+		_, err := validateChanges(&api.Changes{BaseSHA: baseSHA, Files: []api.FileChange{{Path: path, Mode: "120000", Content: b64(target)}}})
+		return err
+	}
+	for _, l := range [][2]string{
+		{"a", "b"}, {"a", "."}, {"a", "dir/"}, {"a", "./b/./c"}, {"x/y/a", "../../b"}, {"x/a", "../x/../b"},
+		{"x/a", "y/../../b"}, {"a", "..b"}, {"a", ".github/workflows"}, {"a", "naïve.txt"},
+	} {
+		if err := link(l[0], l[1]); err != nil {
+			t.Errorf("link %s -> %s: %v", l[0], l[1], err)
+		}
+	}
+	for _, l := range [][3]string{
+		{"a", "", "has no target"},
+		{"a", "/etc/passwd", "absolute"},
+		{"a", "C:/Windows", "absolute"},
+		{"a", "..", "outside"},
+		{"a", "../b", "outside"},
+		{"x/a", "../../b", "outside"},
+		{"x/a", "y/../../../b", "outside"},
+		{"x/y/a", "../../../etc/passwd", "outside"},
+		{"a", ".git/config", ".git"},
+		{"x/a", "../.GIT/hooks", ".git"},
+		{"a", `..\b`, "backslash"},
+		{"a", "b\x00c", "NUL"},
+		{"a", strings.Repeat("b/", 2049), "longer than 4096"},
+	} {
+		if err := link(l[0], l[1]); err == nil || !strings.Contains(err.Error(), l[2]) {
+			t.Errorf("link %s -> %q: %v, want an error about %q", l[0], l[1], err, l[2])
+		} else {
+			wantKind(t, err, ErrInvalid)
+		}
 	}
 
 	// Diffs are kept up to 512 KiB, cut at a line break.

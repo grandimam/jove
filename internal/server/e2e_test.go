@@ -53,6 +53,17 @@ func (a *editAgent) Run(ctx context.Context, job agents.Job, log io.Writer) (age
 	if err := os.Remove(filepath.Join(job.Dir, "old.txt")); err != nil {
 		return agents.Result{}, err
 	}
+	// A symbolic link jove commits, and one it can't: it points outside the
+	// repository.
+	if err := os.MkdirAll(filepath.Join(job.Dir, "docs"), 0o755); err != nil {
+		return agents.Result{}, err
+	}
+	if err := os.Symlink("../search/search.go", filepath.Join(job.Dir, "docs", "search.go")); err != nil {
+		return agents.Result{}, err
+	}
+	if err := os.Symlink("../../etc/passwd", filepath.Join(job.Dir, "leak")); err != nil {
+		return agents.Result{}, err
+	}
 	io.WriteString(log, "added search\n")
 	return agents.Result{Summary: "Added a search package and mentioned it in the README."}, nil
 }
@@ -102,19 +113,24 @@ func TestRunnerToMergedPullRequest(t *testing.T) {
 
 	// jove opened the pull request from exactly what the agent changed.
 	d := e.waitFor(1, "the pull request to open", prState(api.PROpen))
-	if d.PR.Branch != "jove/recipe-app-1" || len(d.AttemptLog) != 1 ||
-		!strings.Contains(d.AttemptLog[0].Diff, "+Now with search.") || !strings.Contains(d.AttemptLog[0].Diff, "deleted file mode") {
+	if diff := d.AttemptLog[0].Diff; d.PR.Branch != "jove/recipe-app-1" || len(d.AttemptLog) != 1 ||
+		!strings.Contains(diff, "+Now with search.") || !strings.Contains(diff, "deleted file mode") ||
+		!strings.Contains(diff, "new file mode 120000") || strings.Contains(diff, "leak") {
 		t.Fatalf("task: PR %+v, attempts %+v", d.PR, d.AttemptLog)
 	}
 	e.gh.inspect(recipeRepo, func(g *fakeGit) {
 		got := map[string]any{}
 		for _, en := range g.treeReqs[0] {
 			got[en["path"].(string)] = en["content"]
+			if en["path"] == "docs/search.go" && en["mode"] != "120000" {
+				t.Errorf("the symbolic link went as %v", en)
+			}
 		}
 		want := map[string]any{
 			"search/search.go": "package search\n",
 			"README.md":        "# recipe-app\n\nNow with search.\n",
-			"old.txt":          nil, // deleted
+			"docs/search.go":   "../search/search.go", // the link's target
+			"old.txt":          nil,                   // deleted
 		}
 		if len(got) != len(want) {
 			t.Fatalf("tree entries = %v", got)
@@ -126,10 +142,12 @@ func TestRunnerToMergedPullRequest(t *testing.T) {
 		}
 		files := committed(g, d.PR.Branch)
 		if _, ok := files["old.txt"]; ok || files["README.md"] != (fakeEntry{"100644", blobSHA([]byte("# recipe-app\n\nNow with search.\n"))}) ||
-			files["scripts/build.sh"] != (fakeEntry{"100755", blobSHA([]byte("#!/bin/sh\ngo build\n"))}) {
+			files["scripts/build.sh"] != (fakeEntry{"100755", blobSHA([]byte("#!/bin/sh\ngo build\n"))}) ||
+			files["docs/search.go"] != (fakeEntry{"120000", blobSHA([]byte("../search/search.go"))}) {
 			t.Errorf("committed files = %v", files)
 		}
-		if p := g.pulls[0]; p.Title != "Add search" || p.Base != "main" || !strings.Contains(p.Body, "Added a search package") {
+		if p := g.pulls[0]; p.Title != "Add search" || p.Base != "main" || !strings.Contains(p.Body, "Added a search package") ||
+			!strings.Contains(p.Body, "jove left out changes it can't send yet: leak (a symbolic link that points outside the repository).") {
 			t.Errorf("pull request = %+v", p)
 		}
 		if g.refs["heads/main"] != g.base {

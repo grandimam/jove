@@ -246,8 +246,12 @@ func TestLimits(t *testing.T) {
 func TestLeavesOutWhatTheContractCantCarry(t *testing.T) {
 	ws, _ := cloneForTest(t, startFiles)
 	writeFile(t, filepath.Join(ws.dir, "README.md"), "changed\n", false)
-	if err := os.Symlink("README.md", filepath.Join(ws.dir, "link")); err != nil {
-		t.Fatal(err)
+	// Symbolic links go, with their target as the content, unless the server
+	// would refuse them.
+	for link, target := range map[string]string{"link": "README.md", "src/up": "../run.sh", "outside": "../../etc/passwd"} {
+		if err := os.Symlink(target, filepath.Join(ws.dir, link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// A repository the agent cloned inside the clone.
 	nested := filepath.Join(ws.dir, "vendor", "lib")
@@ -260,12 +264,16 @@ func TestLeavesOutWhatTheContractCantCarry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkFiles(t, got.changes.Files, []api.FileChange{{Path: "README.md", Mode: "100644", Content: b64("changed\n")}})
-	want := []string{"link (a symbolic link)", "vendor/lib (a nested git repository)"}
+	checkFiles(t, got.changes.Files, []api.FileChange{
+		{Path: "README.md", Mode: "100644", Content: b64("changed\n")},
+		{Path: "link", Mode: "120000", Content: b64("README.md")},
+		{Path: "src/up", Mode: "120000", Content: b64("../run.sh")},
+	})
+	want := []string{"outside (a symbolic link that points outside the repository)", "vendor/lib (a nested git repository)"}
 	if strings.Join(got.left, "|") != strings.Join(want, "|") {
 		t.Errorf("left out %q, want %q", got.left, want)
 	}
-	if strings.Contains(got.changes.Diff, "link") || strings.Contains(got.changes.Diff, "vendor") {
+	if !strings.Contains(got.changes.Diff, "new file mode 120000") || strings.Contains(got.changes.Diff, "outside") || strings.Contains(got.changes.Diff, "vendor") {
 		t.Errorf("the diff should match the files:\n%s", got.changes.Diff)
 	}
 }

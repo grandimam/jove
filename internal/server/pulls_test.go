@@ -133,8 +133,8 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 // logo is a small binary file: bytes that aren't UTF-8, and NULs.
 var logo = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0x0d, 0xff, 0xfe}
 
-// someChanges adds, modifies, deletes, and adds an executable and a binary
-// file.
+// someChanges adds, modifies, deletes, and adds an executable, a binary
+// file and a symbolic link.
 func someChanges(base string) *api.Changes {
 	return &api.Changes{
 		BaseSHA: base,
@@ -142,6 +142,7 @@ func someChanges(base string) *api.Changes {
 		Files: []api.FileChange{
 			{Path: "README.md", Mode: "100644", Content: b64("# weekend-org/recipe-app\n\nNow with search.\n")},
 			{Path: "assets/logo.png", Mode: "100644", Content: base64.StdEncoding.EncodeToString(logo)},
+			{Path: "docs/search.go", Mode: "120000", Content: b64("../search/search.go")},
 			{Path: "old.txt", Deleted: true},
 			{Path: "scripts/search.sh", Mode: "100755", Content: b64("#!/bin/sh\ngo run ./search\n")},
 			{Path: "search/search.go", Mode: "100644", Content: b64("package search\n")},
@@ -220,10 +221,11 @@ func TestTaskToPullRequest(t *testing.T) {
 		wantInline("README.md", "100644", "# weekend-org/recipe-app\n\nNow with search.\n")
 		wantInline("search/search.go", "100644", "package search\n")
 		wantInline("scripts/search.sh", "100755", "#!/bin/sh\ngo run ./search\n")
+		wantInline("docs/search.go", "120000", "../search/search.go") // a symbolic link: its target
 		if en := entries["assets/logo.png"]; en == nil || en["mode"] != "100644" || en["sha"] != blobSHA(logo) || en["content"] != nil {
 			t.Errorf("binary tree entry = %v, want its blob", en)
 		}
-		if del, ok := entries["old.txt"]; !ok || len(entries) != 5 {
+		if del, ok := entries["old.txt"]; !ok || len(entries) != 6 {
 			t.Errorf("tree entries = %v", entries)
 		} else if sha, present := del["sha"]; !present || sha != nil || del["content"] != nil {
 			t.Errorf("deleted entry = %v, want sha: null", del)
@@ -243,7 +245,7 @@ func TestTaskToPullRequest(t *testing.T) {
 			paths = append(paths, p)
 		}
 		slices.Sort(paths)
-		if strings.Join(paths, " ") != "README.md assets/logo.png scripts/build.sh scripts/search.sh search/search.go" {
+		if strings.Join(paths, " ") != "README.md assets/logo.png docs/search.go scripts/build.sh scripts/search.sh search/search.go" {
 			t.Errorf("committed files = %v", paths)
 		}
 		for _, f := range changes.Files {
@@ -408,7 +410,8 @@ func TestCompleteRejectsBadChanges(t *testing.T) {
 		"bad path":   {BaseSHA: base, Files: []api.FileChange{file("../../etc/passwd", "100644")}},
 		".git":       {BaseSHA: base, Files: []api.FileChange{file(".git/hooks/post-checkout", "100755")}},
 		"too many":   {BaseSHA: base, Files: make([]api.FileChange, api.MaxChangedFiles+1)},
-		"bad mode":   {BaseSHA: base, Files: []api.FileChange{file("link", "120000")}},
+		"bad mode":   {BaseSHA: base, Files: []api.FileChange{file("vendor/lib", "160000")}},
+		"bad link":   {BaseSHA: base, Files: []api.FileChange{{Path: "docs/passwd", Mode: "120000", Content: b64("../../etc/passwd")}}},
 		"short base": {BaseSHA: base[:12], Files: []api.FileChange{file("a", "100644")}},
 	} {
 		_, err := e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: ch})

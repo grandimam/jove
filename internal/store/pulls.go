@@ -38,8 +38,8 @@ const prSuperseded = "jove closed it: changes were requested, and the task's nex
 // PublishFile is one file to commit; Deleted files have no mode or content.
 type PublishFile struct {
 	Path    string
-	Mode    string
-	Content []byte
+	Mode    string // 100644, 100755, or 120000 for a symbolic link
+	Content []byte // a symbolic link's is its target
 	Deleted bool
 }
 

@@ -11,6 +11,9 @@ import (
 
 const maxPathLen = 4096
 
+// modeSymlink is git's mode for a symbolic link; its content is the target.
+const modeSymlink = "120000"
+
 // changes is an api.Changes that passed validation, with file contents
 // decoded.
 type changes struct {
@@ -23,13 +26,14 @@ type changes struct {
 type changedFile struct {
 	path    string
 	mode    string // "" when deleted
-	content []byte
+	content []byte // a symbolic link's is its target
 	deleted bool
 }
 
 // validateChanges checks what a runner sent back before jove commits it to
-// someone's repository: only regular files, only inside the repository,
-// never inside .git, within the size limits.
+// someone's repository: only regular files, and symbolic links that stay
+// inside the repository; only inside the repository, never inside .git;
+// within the size limits.
 func validateChanges(c *api.Changes) (changes, error) {
 	if len(c.Files) > api.MaxChangedFiles {
 		return changes{}, errorf(ErrInvalid, "the agent changed %d files; jove takes at most %d in one task", len(c.Files), api.MaxChangedFiles)
@@ -59,12 +63,17 @@ func validateChanges(c *api.Changes) (changes, error) {
 			out.files = append(out.files, changedFile{path: f.Path, deleted: true})
 			continue
 		}
-		if f.Mode != "100644" && f.Mode != "100755" {
-			return changes{}, errorf(ErrInvalid, "%s has mode %q; jove only commits regular files, mode 100644 or 100755", f.Path, f.Mode)
+		if f.Mode != "100644" && f.Mode != "100755" && f.Mode != modeSymlink {
+			return changes{}, errorf(ErrInvalid, "%s has mode %q; jove only commits regular files (mode 100644 or 100755) and symbolic links (120000)", f.Path, f.Mode)
 		}
 		content, err := base64.StdEncoding.DecodeString(f.Content)
 		if err != nil {
 			return changes{}, errorf(ErrInvalid, "the content of %s isn't valid base64", f.Path)
+		}
+		if f.Mode == modeSymlink {
+			if problem := api.LinkProblem(f.Path, string(content)); problem != "" {
+				return changes{}, errorf(ErrInvalid, "%s is a symbolic link that %s; jove only commits links to paths inside the repository", f.Path, problem)
+			}
 		}
 		if total += len(content); total > api.MaxChangesBytes {
 			return changes{}, errorf(ErrInvalid, "the changed files add up to more than %d MB; jove takes at most that much from one task", api.MaxChangesBytes>>20)
