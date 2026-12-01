@@ -58,4 +58,4 @@ case ":$PATH:" in
 	*":$dir:"*) ;;
 	*) printf '  %s is not on your PATH. Add it:  export PATH="%s:$PATH"\n' "$dir" "$dir" ;;
 esac
-printf '\nNext:\n  jove login\n  jove runner start -p <group>/<project>\n'
+printf '\nNext:\n  jove login\n  jove runner start -p <group>/<project> --agent claude   # or codex, opencode\n'
