@@ -61,3 +61,9 @@ backup-setup:
 
 backup-pull:
 	./deploy/backups.sh pull
+
+# Checks jove.run the way the uptime workflow does, without touching issues
+# (docs/operations.md).
+.PHONY: uptime
+uptime:
+	./deploy/check-uptime.sh
