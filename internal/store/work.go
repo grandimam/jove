@@ -13,14 +13,24 @@ import (
 
 const maxResultLen = 4000
 
+// Claim is a task handed to a runner.
+type Claim struct {
+	api.Claim
+	// Repo is the project's repository, if it has one. The attempt records
+	// it, and the server turns it into the read-only access in
+	// Claim.Claim.Repo. InstallationID is 0 if the GitHub App was uninstalled
+	// from its account. Never sent to the runner.
+	Repo *ProjectRepo `json:"-"`
+}
+
 // ClaimTask hands the runner the next queued task it may run, or reports
 // false if there is none. pickTask (scheduling.go) decides which task:
 // priority, turns between requesters, and the runner's tags and caps.
 //
 // The membership check is repeated there, not just at registration, so a
 // runner stops getting a group's tasks as soon as its owner leaves the group.
-func (s *Store) ClaimTask(ctx context.Context, r Runner, lease time.Duration) (api.Claim, bool, error) {
-	var claim api.Claim
+func (s *Store) ClaimTask(ctx context.Context, r Runner, lease time.Duration) (Claim, bool, error) {
+	var claim Claim
 	var taskID int64
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var projectID int64
@@ -44,14 +54,21 @@ func (s *Store) ClaimTask(ctx context.Context, r Runner, lease time.Duration) (a
 		if claim.Feedback, err = claimFeedback(ctx, tx, taskID, claim.Attempt); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `
-			INSERT INTO task_attempts (task_id, number, runner_id, started_at, lease_expires_at)
-			VALUES (?, ?, ?, ?, ?)`, taskID, claim.Attempt, r.ID, now.UnixMilli(), expires.UnixMilli())
-		if err != nil {
+		// The attempt records the project's repository as it is now, and hands
+		// it back, so the runner's access and the pull request match.
+		var repoID sql.NullInt64
+		var repoName string
+		var installationID int64
+		if err := tx.QueryRowContext(ctx, `
+			INSERT INTO task_attempts (task_id, number, runner_id, started_at, lease_expires_at, github_repo_id, github_repo, github_installation_id)
+			SELECT ?, ?, ?, ?, ?, p.github_repo_id, p.github_repo, p.github_installation_id FROM projects p WHERE p.id = ?
+			RETURNING id, github_repo_id, github_repo, COALESCE(github_installation_id, 0)`,
+			taskID, claim.Attempt, r.ID, now.UnixMilli(), expires.UnixMilli(), projectID).
+			Scan(&claim.AttemptID, &repoID, &repoName, &installationID); err != nil {
 			return err
 		}
-		if claim.AttemptID, err = res.LastInsertId(); err != nil {
-			return err
+		if repoID.Valid {
+			claim.Repo = &ProjectRepo{ID: repoID.Int64, FullName: repoName, InstallationID: installationID}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE tasks SET status = 'running', current_attempt_id = ?, updated_at = ? WHERE id = ?`,
@@ -64,10 +81,65 @@ func (s *Store) ClaimTask(ctx context.Context, r Runner, lease time.Duration) (a
 		return s.event(ctx, tx, r.UserID, "task.claimed", eventRefs{project: projectID, task: taskID, runner: r.ID})
 	})
 	if err != nil || taskID == 0 {
-		return api.Claim{}, false, err
+		return Claim{}, false, err
 	}
 	claim.Task, err = s.taskByID(ctx, taskID)
 	return claim, err == nil, err
+}
+
+// ReturnClaim puts a task the server has just claimed back in the queue, as
+// if it had never been claimed, when jove couldn't give the runner what it
+// needs to start (read access to the repository). The runner never heard of
+// the attempt, so it counts neither as an attempt nor as an expiry. It does
+// nothing if the attempt has already ended.
+func (s *Store) ReturnClaim(ctx context.Context, attemptID int64) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var taskID, runnerID int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT task_id, runner_id FROM task_attempts WHERE id = ? AND outcome = 'running'`, attemptID).Scan(&taskID, &runnerID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE tasks SET status = 'queued', current_attempt_id = NULL, updated_at = ? WHERE id = ? AND current_attempt_id = ?`,
+			s.now().UnixMilli(), taskID, attemptID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM events WHERE id = (
+				SELECT MAX(id) FROM events WHERE task_id = ? AND runner_id = ? AND kind = 'task.claimed')`,
+			taskID, runnerID); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM task_attempts WHERE id = ?`, attemptID)
+		return err
+	})
+}
+
+// FailClaim fails a task the server has just claimed but can't start,
+// because jove has lost access to the project's repository. reason says
+// what to fix; a person can retry the task once it's fixed. It does nothing
+// if the attempt has already ended.
+func (s *Store) FailClaim(ctx context.Context, attemptID int64, reason string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		a := attemptRow{id: attemptID}
+		err := tx.QueryRowContext(ctx, `
+			SELECT a.task_id, t.project_id FROM task_attempts a JOIN tasks t ON t.id = a.task_id
+			WHERE a.id = ? AND a.outcome = 'running'`, attemptID).Scan(&a.taskID, &a.projectID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.endAttempt(ctx, tx, a, api.OutcomeFailed, api.StatusFailed, attemptResult{err: clip(reason, maxResultLen)}); err != nil {
+			return err
+		}
+		return s.event(ctx, tx, 0, "task.failed", eventRefs{project: a.projectID, task: a.taskID})
+	})
 }
 
 // Heartbeat extends the lease on an attempt the runner still holds.
@@ -85,19 +157,69 @@ func (s *Store) Heartbeat(ctx context.Context, r Runner, attemptID int64, lease 
 	return l, err
 }
 
-// CompleteAttempt records success. With a pull request the task goes to
-// review; without one it's done.
+// CompleteAttempt records success. With changes the task goes to review:
+// jove keeps the diff for review and, if any files changed, opens a pull
+// request with them (its state starts as opening; see Publication). With a
+// pull request URL the task goes to review as is. With neither, it's done.
 func (s *Store) CompleteAttempt(ctx context.Context, r Runner, attemptID int64, req api.CompleteRequest) (api.Task, error) {
 	summary := clip(strings.TrimSpace(req.Summary), maxResultLen)
 	prURL := strings.TrimSpace(req.PRURL)
 	if prURL != "" && !strings.HasPrefix(prURL, "https://") && !strings.HasPrefix(prURL, "http://") {
 		return api.Task{}, errorf(ErrInvalid, "pr_url %q should be an http(s) URL", prURL)
 	}
-	status := api.StatusDone
-	if prURL != "" {
-		status = api.StatusReview
+	if req.Changes == nil {
+		status := api.StatusDone
+		if prURL != "" {
+			status = api.StatusReview
+		}
+		return s.finish(ctx, r, attemptID, api.OutcomeSucceeded, status, attemptResult{summary: summary, prURL: prURL}, "task.completed")
 	}
-	return s.finish(ctx, r, attemptID, api.OutcomeSucceeded, status, attemptResult{summary: summary, prURL: prURL}, "task.completed")
+	if prURL != "" {
+		return api.Task{}, errorf(ErrInvalid, "send changes or pr_url, not both: jove opens the pull request from the changes")
+	}
+	ch, err := validateChanges(req.Changes)
+	if err != nil {
+		return api.Task{}, err
+	}
+	var taskID int64
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		a, err := liveAttempt(ctx, tx, r, attemptID)
+		if err != nil {
+			return err
+		}
+		if !a.hasRepo {
+			return errorf(ErrInvalid, "this task's project has no GitHub repository, so jove has nowhere to open a pull request; complete the task without changes")
+		}
+		taskID = a.taskID
+		if err := s.endAttempt(ctx, tx, a, api.OutcomeSucceeded, api.StatusReview, attemptResult{summary: summary}); err != nil {
+			return err
+		}
+		prState := ""
+		if len(ch.files) > 0 {
+			prState = api.PROpening
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE task_attempts SET base_sha = ?, diff = ?, pr_state = ? WHERE id = ?`,
+			ch.baseSHA, ch.diff, prState, a.id); err != nil {
+			return err
+		}
+		insert, err := tx.PrepareContext(ctx,
+			`INSERT INTO attempt_files (attempt_id, path, mode, content, deleted) VALUES (?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer insert.Close()
+		for _, f := range ch.files {
+			if _, err := insert.ExecContext(ctx, a.id, f.path, f.mode, f.content, f.deleted); err != nil {
+				return err
+			}
+		}
+		return s.event(ctx, tx, r.UserID, "task.completed", eventRefs{project: a.projectID, task: a.taskID, runner: r.ID})
+	})
+	if err != nil {
+		return api.Task{}, err
+	}
+	return s.taskByID(ctx, taskID)
 }
 
 // FailAttempt records that the agent couldn't do the task. The task fails
@@ -236,6 +358,7 @@ func (s *Store) RetryTask(ctx context.Context, actor User, owner, project string
 
 type attemptRow struct {
 	id, taskID, projectID int64
+	hasRepo               bool // the runner was given a repository (liveAttempt only)
 }
 
 type attemptResult struct {
@@ -249,9 +372,9 @@ func liveAttempt(ctx context.Context, q querier, r Runner, attemptID int64) (att
 	var runnerID int64
 	var outcome string
 	err := q.QueryRowContext(ctx, `
-		SELECT a.task_id, t.project_id, a.runner_id, a.outcome
+		SELECT a.task_id, t.project_id, a.runner_id, a.outcome, a.github_repo_id IS NOT NULL
 		FROM task_attempts a JOIN tasks t ON t.id = a.task_id
-		WHERE a.id = ?`, attemptID).Scan(&a.taskID, &a.projectID, &runnerID, &outcome)
+		WHERE a.id = ?`, attemptID).Scan(&a.taskID, &a.projectID, &runnerID, &outcome, &a.hasRepo)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && runnerID != r.ID) {
 		return attemptRow{}, errorf(ErrNotFound, "no attempt %d for runner %s", attemptID, r.Ref)
 	}

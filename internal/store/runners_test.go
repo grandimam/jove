@@ -54,7 +54,7 @@ func claim(t *testing.T, s *Store, r Runner) (api.Claim, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c, ok
+	return c.Claim, ok
 }
 
 func status(t *testing.T, s *Store, u User, number int64) string {

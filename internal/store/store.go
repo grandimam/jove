@@ -454,7 +454,7 @@ func (s *Store) GetTask(ctx context.Context, actor User, owner, project string, 
 
 func (s *Store) attempts(ctx context.Context, taskID int64) ([]api.Attempt, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.number, ru.handle || '/' || r.name, a.outcome, a.started_at, a.ended_at, a.summary, a.pr_url, a.error
+		SELECT a.number, ru.handle || '/' || r.name, a.outcome, a.started_at, a.ended_at, a.summary, a.pr_url, a.error, a.diff
 		FROM task_attempts a
 		JOIN runners r ON r.id = a.runner_id
 		JOIN owners ru ON ru.id = r.user_id
@@ -469,7 +469,7 @@ func (s *Store) attempts(ctx context.Context, taskID int64) ([]api.Attempt, erro
 		var a api.Attempt
 		var started int64
 		var ended sql.NullInt64
-		if err := rows.Scan(&a.Number, &a.Runner, &a.Outcome, &started, &ended, &a.Summary, &a.PRURL, &a.Error); err != nil {
+		if err := rows.Scan(&a.Number, &a.Runner, &a.Outcome, &started, &ended, &a.Summary, &a.PRURL, &a.Error, &a.Diff); err != nil {
 			return nil, err
 		}
 		a.StartedAt = msTime(started)
@@ -634,14 +634,24 @@ func taskQuery(withSpec bool) string {
 		SELECT t.id, po.handle || '/' || p.name, t.number, t.title, ` + spec + `, t.tags, t.priority, t.status,
 		       u.handle, t.created_at, t.updated_at,
 		       COALESCE(ru.handle || '/' || r.name, ''),
-		       (SELECT COUNT(*) FROM task_attempts x WHERE x.task_id = t.id)
+		       (SELECT COUNT(*) FROM task_attempts x WHERE x.task_id = t.id),
+		       COALESCE(pa.pr_state, ''), COALESCE(pa.pr_number, 0), COALESCE(pa.pr_url, ''),
+		       COALESCE(pa.pr_branch, ''), COALESCE(pa.pr_error, '')
 		FROM tasks t
 		JOIN projects p ON p.id = t.project_id
 		JOIN owners po ON po.id = p.owner_id
 		JOIN owners u ON u.id = t.created_by
 		LEFT JOIN task_attempts a ON a.id = t.current_attempt_id
 		LEFT JOIN runners r ON r.id = a.runner_id
-		LEFT JOIN owners ru ON ru.id = r.user_id`
+		LEFT JOIN owners ru ON ru.id = r.user_id
+		LEFT JOIN task_attempts pa ON pa.id = ` + latestSuccess("t.id")
+}
+
+// latestSuccess is the id of a task's latest successful attempt, given an
+// expression for the task's id. The task shows that attempt's pull request,
+// so a retried task keeps its old one until a new attempt succeeds.
+func latestSuccess(taskID string) string {
+	return `(SELECT x.id FROM task_attempts x WHERE x.task_id = ` + taskID + ` AND x.outcome = 'succeeded' ORDER BY x.number DESC LIMIT 1)`
 }
 
 type scanner interface{ Scan(dest ...any) error }
@@ -649,14 +659,19 @@ type scanner interface{ Scan(dest ...any) error }
 func scanTask(row scanner, t *api.Task) (id int64, err error) {
 	var tags string
 	var created, updated int64
+	var pr api.PullRequest
 	if err := row.Scan(&id, &t.Project, &t.Number, &t.Title, &t.Spec, &tags, &t.Priority, &t.Status,
-		&t.CreatedBy, &created, &updated, &t.Runner, &t.Attempts); err != nil {
+		&t.CreatedBy, &created, &updated, &t.Runner, &t.Attempts,
+		&pr.State, &pr.Number, &pr.URL, &pr.Branch, &pr.Error); err != nil {
 		return 0, err
 	}
 	if err := json.Unmarshal([]byte(tags), &t.Tags); err != nil {
 		return 0, fmt.Errorf("task %d: bad tags %q: %w", id, tags, err)
 	}
 	t.CreatedAt, t.UpdatedAt = msTime(created), msTime(updated)
+	if pr.State != "" {
+		t.PR = &pr
+	}
 	return id, nil
 }
 
