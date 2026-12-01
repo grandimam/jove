@@ -159,8 +159,8 @@ func TestCompleteWithChanges(t *testing.T) {
 		t.Fatalf("files = %+v", p.Files)
 	}
 
-	if err := s.PROpened(ctx, c.AttemptID, 7, "https://github.com/weekend-org/recipe-app/pull/7", "jove/recipe-app-2"); err != nil {
-		t.Fatal(err)
+	if superseded, err := s.PROpened(ctx, c.AttemptID, 7, "https://github.com/weekend-org/recipe-app/pull/7", "jove/recipe-app-2"); err != nil || superseded {
+		t.Fatalf("opened: superseded %v, %v", superseded, err)
 	}
 	d = taskDetail(t, s, aisha, task.Number)
 	want := api.PullRequest{Number: 7, URL: "https://github.com/weekend-org/recipe-app/pull/7", Branch: "jove/recipe-app-2", State: api.PROpen}
@@ -272,8 +272,8 @@ func publishPR(t *testing.T, s *Store, r Runner, number int) Claim {
 	if _, err := s.CompleteAttempt(ctx, r, c.AttemptID, api.CompleteRequest{Changes: someChanges()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PROpened(ctx, c.AttemptID, number, "https://github.com/weekend-org/recipe-app/pull/"+strconv.Itoa(number), "jove/b"); err != nil {
-		t.Fatal(err)
+	if superseded, err := s.PROpened(ctx, c.AttemptID, number, "https://github.com/weekend-org/recipe-app/pull/"+strconv.Itoa(number), "jove/b"); err != nil || superseded {
+		t.Fatalf("opened: superseded %v, %v", superseded, err)
 	}
 	return c
 }
@@ -388,7 +388,95 @@ func TestPRFailedFailsTheTask(t *testing.T) {
 	c, _ = claim(t, s, r)
 	s.CompleteAttempt(ctx, r, c.AttemptID, api.CompleteRequest{Changes: someChanges()})
 	s.CancelTask(ctx, aisha, "weekend-hackers", "recipe-app", task.Number)
-	if p, err := s.Publication(ctx, c.AttemptID); err != nil || p.Current {
-		t.Fatalf("canceled publication = %+v, %v", p.Current, err)
+	if p, err := s.Publication(ctx, c.AttemptID); err != nil || p.Current || p.TaskStatus != api.StatusCanceled {
+		t.Fatalf("canceled publication = %v %s, %v", p.Current, p.TaskStatus, err)
+	}
+}
+
+func TestRequestChangesSupersedesJovesPR(t *testing.T) {
+	// jove closes the superseded PR and records it, and GitHub's closed event
+	// follows; or the event gets here first. Either way the task stays queued.
+	for _, eventFirst := range []bool{false, true} {
+		ctx := context.Background()
+		s, aisha := setup(t)
+		withRepo(t, s, aisha)
+		r, _ := register(t, s, aisha, "macbook")
+		task := addTask(t, s, aisha, "Add search", "")
+		publishPR(t, s, r, 1)
+
+		// Review reads the PR from the task: it's superseded, the task requeued.
+		if _, err := s.RequestChanges(ctx, aisha, "weekend-hackers", "recipe-app", task.Number, api.CommentRequest{Body: "use a trie"}); err != nil {
+			t.Fatal(err)
+		}
+		prs, err := s.SupersededPRs(ctx)
+		if err != nil || len(prs) != 1 || prs[0].Number != 1 {
+			t.Fatalf("superseded = %+v, %v", prs, err)
+		}
+		repo, inst, ok, err := s.PRRepo(ctx, prs[0].TaskID, prs[0].Number)
+		if err != nil || !ok || repo != "weekend-org/recipe-app" || inst != 200 {
+			t.Fatalf("PRRepo = %q %d %v %v", repo, inst, ok, err)
+		}
+		if _, _, ok, _ := s.PRRepo(ctx, prs[0].TaskID, 99); ok {
+			t.Fatal("PRRepo found a pull request jove didn't open")
+		}
+
+		closedEvent := func() {
+			t.Helper()
+			if ok, err := s.ApplyPRChange(ctx, PRChange{RepoID: 1001, Number: 1, State: api.PRClosed}); !ok || err != nil {
+				t.Fatalf("closed event: %v %v", ok, err)
+			}
+		}
+		if eventFirst {
+			closedEvent()
+		}
+		if err := s.PRSuperseded(ctx, prs[0].TaskID, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SupersededPRClosed(ctx, prs[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		if !eventFirst {
+			closedEvent()
+		}
+		d := taskDetail(t, s, aisha, task.Number)
+		if d.Status != api.StatusQueued || d.PR.State != api.PRClosed || d.PR.Error != prSuperseded {
+			t.Fatalf("event first %v: %s %+v", eventFirst, d.Status, d.PR)
+		}
+
+		// The next attempt gets the feedback, and its PR replaces the old one.
+		c, _ := claim(t, s, r)
+		if c.Task.Number != task.Number || len(c.Feedback) != 1 || c.Feedback[0].Body != "use a trie" {
+			t.Fatalf("next claim: #%d, feedback %+v", c.Task.Number, c.Feedback)
+		}
+		s.CompleteAttempt(ctx, r, c.AttemptID, api.CompleteRequest{Changes: someChanges()})
+		if d := taskDetail(t, s, aisha, task.Number); d.Status != api.StatusReview || d.PR.State != api.PROpening || d.PR.Number != 0 {
+			t.Fatalf("next attempt: %s %+v", d.Status, d.PR)
+		}
+	}
+}
+
+func TestChangesRequestedWhileOpening(t *testing.T) {
+	ctx := context.Background()
+	s, aisha := setup(t)
+	withRepo(t, s, aisha)
+	r, _ := register(t, s, aisha, "macbook")
+	task := addTask(t, s, aisha, "Add search", "")
+	c, _ := claim(t, s, r)
+	s.CompleteAttempt(ctx, r, c.AttemptID, api.CompleteRequest{Changes: someChanges()})
+	if _, err := s.RequestChanges(ctx, aisha, "weekend-hackers", "recipe-app", task.Number, api.CommentRequest{Body: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Publication(ctx, c.AttemptID)
+	if err != nil || p.Current || p.TaskStatus != api.StatusQueued {
+		t.Fatalf("publication = %v %s, %v", p.Current, p.TaskStatus, err)
+	}
+	// If jove was already opening it, the new PR is queued to be closed.
+	superseded, err := s.PROpened(ctx, c.AttemptID, 5, "https://github.com/weekend-org/recipe-app/pull/5", "jove/recipe-app-1")
+	if err != nil || !superseded {
+		t.Fatalf("PROpened = %v, %v", superseded, err)
+	}
+	prs, _ := s.SupersededPRs(ctx)
+	if len(prs) != 2 || prs[0].Number != 0 || prs[1].Number != 5 || prs[1].Branch != "jove/recipe-app-1" {
+		t.Fatalf("superseded = %+v", prs)
 	}
 }

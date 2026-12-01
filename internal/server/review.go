@@ -68,7 +68,8 @@ func (s *Server) approveTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // requestChanges sends the task back to the queue, so a waiting runner may
-// pick it up right away.
+// pick it up right away, and has the publisher close a superseded pull
+// request.
 func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) {
 	n, ok := s.taskNumber(w, r)
 	var req api.CommentRequest
@@ -78,6 +79,7 @@ func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) {
 	t, err := s.store.RequestChanges(r.Context(), s.actor(r), r.PathValue("owner"), r.PathValue("project"), n, req)
 	if err == nil {
 		s.hub.notify()
+		s.wakePublisher()
 	}
 	s.respond(w, r, http.StatusOK, t, err)
 }

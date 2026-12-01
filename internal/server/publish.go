@@ -131,6 +131,18 @@ func (s *Server) publishLoop(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
+		// Close superseded pull requests first, so the old one is gone by
+		// the time a task's next attempt opens its own.
+		superseded, err := s.store.SupersededPRs(ctx)
+		if err != nil && ctx.Err() == nil {
+			s.log.Error("listing superseded pull requests", "err", err)
+		}
+		for _, pr := range superseded {
+			if ctx.Err() != nil {
+				return
+			}
+			s.closeSuperseded(ctx, pr)
+		}
 		ids, err := s.store.OpeningPRs(ctx)
 		if err != nil && ctx.Err() == nil {
 			s.log.Error("listing pull requests to open", "err", err)
@@ -150,6 +162,42 @@ func (s *Server) publishLoop(ctx context.Context) {
 	}
 }
 
+// withRetries runs fn, trying again with backoff while GitHub's failures
+// look temporary, up to publishTries times in all. It returns fn's last
+// error; if the server is stopping, it returns early with whatever fn said.
+func (s *Server) withRetries(ctx context.Context, installationID int64, what string, fn func() error) error {
+	for try := 1; ; try++ {
+		err := fn()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		if github.HasStatus(err, http.StatusUnauthorized) {
+			s.forgetInstallationToken(installationID)
+		}
+		if !temporary(err) || try == publishTries {
+			return err
+		}
+		wait := s.publishBackoff << (try - 1)
+		s.log.Warn(what+" failed; trying again", "in", wait, "err", err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+	}
+}
+
+// temporary reports whether a GitHub failure might go away on its own: no
+// answer at all, GitHub's own errors, rate limits, or a token it stopped
+// accepting (a fresh one is minted next time).
+func temporary(err error) bool {
+	var ge *github.Error
+	if !errors.As(err, &ge) {
+		return true
+	}
+	return ge.Status >= 500 || ge.Status == http.StatusUnauthorized || rateLimited(ge)
+}
+
 // publish opens one attempt's pull request, trying again while GitHub's
 // failures look temporary, and records how it went. If the server is
 // stopping, it leaves the pull request waiting for the next start.
@@ -163,45 +211,110 @@ func (s *Server) publish(ctx context.Context, attemptID int64) {
 	}
 	ref := fmt.Sprintf("%s/%s#%d", p.Owner, p.Project, p.Task)
 	if !p.Current {
-		if err := s.store.PRFailed(ctx, attemptID, "the task was canceled before jove opened its pull request"); err != nil {
+		reason := "the task went back to the queue before jove opened this pull request; its next attempt opens a new one"
+		if p.TaskStatus == api.StatusCanceled {
+			reason = "the task was canceled before jove opened its pull request"
+		}
+		if err := s.store.PRFailed(ctx, attemptID, reason); err != nil {
 			s.log.Error("recording a pull request jove won't open", "task", ref, "err", err)
 		}
 		return
 	}
-	for try := 1; ; try++ {
-		pr, branch, err := s.openPR(ctx, p)
-		if err == nil {
-			if err := s.store.PROpened(ctx, attemptID, pr.Number, pr.HTMLURL, branch); err != nil {
-				s.log.Error("recording an opened pull request", "task", ref, "url", pr.HTMLURL, "err", err)
-				return
-			}
-			s.log.Info("opened a pull request", "task", ref, "url", pr.HTMLURL)
+	var pr github.PullRequest
+	var branch string
+	err = s.withRetries(ctx, p.InstallationID, "opening a pull request for "+ref, func() (err error) {
+		pr, branch, err = s.openPR(ctx, p)
+		return err
+	})
+	switch {
+	case err == nil:
+		superseded, err := s.store.PROpened(ctx, attemptID, pr.Number, pr.HTMLURL, branch)
+		if err != nil {
+			s.log.Error("recording an opened pull request", "task", ref, "url", pr.HTMLURL, "err", err)
 			return
 		}
-		if ctx.Err() != nil {
-			return
+		s.log.Info("opened a pull request", "task", ref, "url", pr.HTMLURL)
+		if superseded {
+			s.wakePublisher() // the task moved on meanwhile; close it again
 		}
-		if github.HasStatus(err, http.StatusUnauthorized) {
-			s.forgetInstallationToken(p.InstallationID)
-		}
-		msg, temporary := explainPublish(p, err)
-		if temporary && try < publishTries {
-			wait := s.publishBackoff << (try - 1)
-			s.log.Warn("opening a pull request failed; trying again", "task", ref, "in", wait, "err", err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-			continue
-		}
+	case ctx.Err() != nil:
+		// Stopping: the next start picks it up.
+	default:
+		msg := explainPublish(p, err)
 		s.log.Error("giving up on a pull request", "task", ref, "repo", p.Repo, "err", err)
 		if err := s.store.PRFailed(ctx, attemptID, msg); err != nil {
 			s.log.Error("recording a failed pull request", "task", ref, "err", err)
 		}
-		return
 	}
 }
+
+// closeSuperseded closes a pull request left behind when someone requested
+// changes on its task: the task's next attempt opens a new one. If GitHub
+// won't let jove close it, jove says so in the log and stops trying; the
+// task has already moved on.
+func (s *Server) closeSuperseded(ctx context.Context, pr store.SupersededPR) {
+	done := func() {
+		if err := s.store.SupersededPRClosed(ctx, pr.ID); err != nil {
+			s.log.Error("recording a closed superseded pull request", "task", pr.Task, "err", err)
+		}
+	}
+	if pr.Number == 0 {
+		// It was still opening; publish won't open it now, or PROpened queues
+		// it again with its number.
+		done()
+		return
+	}
+	repo, installationID, ok, err := s.store.PRRepo(ctx, pr.TaskID, pr.Number)
+	switch {
+	case err != nil:
+		s.log.Error("finding a superseded pull request's repository", "task", pr.Task, "err", err)
+		return
+	case !ok || installationID == 0:
+		s.log.Warn("can't close a superseded pull request: jove no longer has its repository", "task", pr.Task, "url", pr.URL)
+		done()
+		return
+	}
+	err = s.withRetries(ctx, installationID, "closing "+pr.URL, func() error {
+		token, err := s.installationToken(ctx, installationID)
+		if err != nil {
+			return err
+		}
+		err = s.gh.ClosePull(ctx, token, repo, pr.Number)
+		if github.HasStatus(err, http.StatusUnprocessableEntity) {
+			return errMerged // GitHub won't close a merged pull request
+		}
+		return err
+	})
+	switch {
+	case ctx.Err() != nil:
+		return
+	case errors.Is(err, errMerged):
+		done()
+		return
+	case err != nil:
+		s.log.Error("couldn't close a superseded pull request; leaving it open", "task", pr.Task, "url", pr.URL, "err", err)
+		done()
+		return
+	}
+	if err := s.store.PRSuperseded(ctx, pr.TaskID, pr.Number); err != nil {
+		s.log.Error("recording a superseded pull request", "task", pr.Task, "err", err)
+		return
+	}
+	done()
+	token, err := s.installationToken(ctx, installationID)
+	if err == nil {
+		err = s.gh.Comment(ctx, token, repo, pr.Number, fmt.Sprintf(
+			"Changes were requested on [%s](%s), so jove closed this pull request. The task's next attempt will open a new one.",
+			pr.Task, s.taskLink(pr.Task)))
+	}
+	if err != nil {
+		s.log.Warn("commenting on a superseded pull request", "url", pr.URL, "err", err)
+	}
+	s.log.Info("closed a superseded pull request", "task", pr.Task, "url", pr.URL)
+}
+
+// errMerged means a pull request was merged before jove could close it.
+var errMerged = errors.New("the pull request is already merged")
 
 // Steps in opening a pull request, as the task's people would put them.
 const (
@@ -330,6 +443,12 @@ func (s *Server) taskURL(p store.Publication) string {
 	return fmt.Sprintf("%s/%s/%s?task=%d", s.cfg.PublicURL, p.Owner, p.Project, p.Task)
 }
 
+// taskLink is taskURL for a task ref, owner/name#number.
+func (s *Server) taskLink(ref string) string {
+	project, number, _ := strings.Cut(ref, "#")
+	return s.cfg.PublicURL + "/" + project + "?task=" + number
+}
+
 // commitMessage is the task's title, the agent's summary, and a link back to
 // the task.
 func (s *Server) commitMessage(p store.Publication) string {
@@ -353,30 +472,29 @@ func (s *Server) prBody(p store.Publication) string {
 		summary, p.RunnerOwner, p.RunnerName, p.Agent, p.Attempt, p.Owner, p.Project, p.Task, s.taskURL(p))
 }
 
-// explainPublish says, for the task's people, why opening a pull request
-// failed, and whether trying again soon might help.
-func explainPublish(p store.Publication, err error) (msg string, temporary bool) {
+// explainPublish says, for the task's people, why jove gave up opening a
+// pull request.
+func explainPublish(p store.Publication, err error) string {
 	step := stepPull
 	var pe *publishError
 	if errors.As(err, &pe) {
 		step = pe.step
 	}
 	if errors.Is(err, errNotInstalled) {
-		return lostAccess(p.Repo, err), false
+		return lostAccess(p.Repo, err)
 	}
 	var ge *github.Error
-	if !errors.As(err, &ge) {
-		return "jove couldn't reach GitHub to open the pull request. Retry the task to try again.", true
-	}
 	switch {
-	case ge.Status >= 500 || ge.Status == http.StatusUnauthorized || rateLimited(ge):
-		return fmt.Sprintf("GitHub kept failing (%d %s) when jove tried to %s. Retry the task to try again.", ge.Status, ge.Explain(), step), true
+	case !errors.As(err, &ge):
+		return "jove couldn't reach GitHub to open the pull request. Retry the task to try again."
+	case temporary(err):
+		return fmt.Sprintf("GitHub kept failing (%d %s) when jove tried to %s. Retry the task to try again.", ge.Status, ge.Explain(), step)
 	case step == stepBase && (ge.Status == http.StatusNotFound || ge.Status == http.StatusUnprocessableEntity):
-		return fmt.Sprintf("%s no longer has the commit the runner started from (%.7s); it may have been force-pushed away. Retry the task to start again from the default branch.", p.Repo, p.BaseSHA), false
+		return fmt.Sprintf("%s no longer has the commit the runner started from (%.7s); it may have been force-pushed away. Retry the task to start again from the default branch.", p.Repo, p.BaseSHA)
 	case ge.Status == http.StatusNotFound && (step == stepToken || step == stepRepo):
-		return fmt.Sprintf("jove lost access to %s on GitHub. Give the jove GitHub app access to the repository, then retry the task.", p.Repo), false
+		return fmt.Sprintf("jove lost access to %s on GitHub. Give the jove GitHub app access to the repository, then retry the task.", p.Repo)
 	case ge.Status == http.StatusForbidden || ge.Status == http.StatusNotFound:
-		return fmt.Sprintf("GitHub didn't let jove %s in %s (%s). Check that the jove GitHub app can reach the repository and has its contents and pull request permissions, then retry the task.", step, p.Repo, ge.Explain()), false
+		return fmt.Sprintf("GitHub didn't let jove %s in %s (%s). Check that the jove GitHub app can reach the repository and has its contents and pull request permissions, then retry the task.", step, p.Repo, ge.Explain())
 	}
-	return fmt.Sprintf("GitHub wouldn't let jove %s in %s: %s", step, p.Repo, ge.Explain()), false
+	return fmt.Sprintf("GitHub wouldn't let jove %s in %s: %s", step, p.Repo, ge.Explain())
 }

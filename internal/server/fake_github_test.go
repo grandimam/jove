@@ -67,7 +67,9 @@ type fakeCommit struct {
 type fakePull struct {
 	Number                  int
 	Title, Body, Head, Base string
-	State                   string
+	State                   string // open or closed
+	Merged                  bool
+	Comments                []string
 }
 
 type fakeFail struct {
@@ -555,6 +557,49 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		p := &fakePull{Number: 41 + len(g.pulls), Title: req.Title, Body: req.Body, Head: req.Head, Base: req.Base, State: "open"}
 		g.pulls = append(g.pulls, p)
 		reply(w, http.StatusCreated, github.PullRequest{Number: p.Number, HTMLURL: fmt.Sprintf("https://github.com/%s/pull/%d", g.repo.FullName, p.Number), State: "open"})
+	})
+	pull := func(w http.ResponseWriter, g *fakeGit, number string) *fakePull {
+		for _, p := range g.pulls {
+			if strconv.Itoa(p.Number) == number {
+				return p
+			}
+		}
+		fail(w, http.StatusNotFound, "Not Found")
+		return nil
+	}
+	handle("PATCH /repos/{owner}/{name}/pulls/{number}", "PATCH pull", func(w http.ResponseWriter, r *http.Request) {
+		g := writable(w, r)
+		if g == nil {
+			return
+		}
+		p := pull(w, g, r.PathValue("number"))
+		if p == nil {
+			return
+		}
+		var req struct{ State string }
+		json.NewDecoder(r.Body).Decode(&req)
+		if p.Merged {
+			fail(w, http.StatusUnprocessableEntity, "Validation Failed")
+			return
+		}
+		if req.State == "open" || req.State == "closed" {
+			p.State = req.State
+		}
+		reply(w, http.StatusOK, github.PullRequest{Number: p.Number, State: p.State})
+	})
+	handle("POST /repos/{owner}/{name}/issues/{number}/comments", "POST comment", func(w http.ResponseWriter, r *http.Request) {
+		g := writable(w, r)
+		if g == nil {
+			return
+		}
+		p := pull(w, g, r.PathValue("number"))
+		if p == nil {
+			return
+		}
+		var req struct{ Body string }
+		json.NewDecoder(r.Body).Decode(&req)
+		p.Comments = append(p.Comments, req.Body)
+		reply(w, http.StatusCreated, map[string]any{"id": len(p.Comments), "body": req.Body})
 	})
 	handle("GET /repos/{owner}/{name}/pulls", "GET pulls", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)

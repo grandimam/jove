@@ -439,3 +439,53 @@ func TestPublisherResumesAfterRestart(t *testing.T) {
 		t.Fatalf("branch created %d times; the restart should find the first", n)
 	}
 }
+
+func TestRequestChangesClosesTheOldPullRequest(t *testing.T) {
+	ctx := context.Background()
+	e := newPREnv(t)
+	e.run(10 * time.Millisecond)
+	e.addTask("Add search")
+	claim := e.claim()
+	if _, err := e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: someChanges(e.gh.baseSHA(recipeRepo))}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor(1, "the pull request to open", prState(api.PROpen))
+
+	// Approving here is refused while the PR is open: merging it is what
+	// finishes the task. Requesting changes sends it back to the queue, and
+	// jove closes the old PR on GitHub, saying why.
+	e.expect("POST", "/v1/projects/weekend/recipe-app/tasks/1/approve", nil, http.StatusConflict)
+	e.expect("POST", "/v1/projects/weekend/recipe-app/tasks/1/request-changes", api.CommentRequest{Body: "Use a trie, please."}, http.StatusOK)
+	d := e.waitFor(1, "the old pull request to close", prState(api.PRClosed))
+	if d.Status != api.StatusQueued || !strings.Contains(d.PR.Error, "changes were requested") || d.PR.Number != 41 {
+		t.Fatalf("after requesting changes: %s, PR %+v", d.Status, d.PR)
+	}
+	e.gh.inspect(recipeRepo, func(g *fakeGit) {
+		p := g.pulls[0]
+		if p.State != "closed" || len(p.Comments) != 1 || !strings.Contains(p.Comments[0], "[weekend/recipe-app#1]("+e.url+"/weekend/recipe-app?task=1)") {
+			t.Fatalf("old pull request = %+v", p)
+		}
+	})
+	if prs, err := e.store.SupersededPRs(ctx); err != nil || len(prs) != 0 {
+		t.Fatalf("still superseded: %+v, %v", prs, err)
+	}
+	// GitHub's own closed event for it doesn't fail the requeued task.
+	e.prWebhook("closed", 41, false)
+	if d := e.task(1); d.Status != api.StatusQueued {
+		t.Fatalf("the superseded PR's closed event moved the task to %s", d.Status)
+	}
+
+	// The next attempt gets the feedback, and its PR replaces the old one.
+	claim = e.claim()
+	if claim.Attempt != 2 || len(claim.Feedback) != 1 || claim.Feedback[0].Body != "Use a trie, please." {
+		t.Fatalf("next claim: attempt %d, feedback %+v", claim.Attempt, claim.Feedback)
+	}
+	if _, err := e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: someChanges(e.gh.baseSHA(recipeRepo))}); err != nil {
+		t.Fatal(err)
+	}
+	d = e.waitFor(1, "the new pull request", func(d api.TaskDetail) bool { return d.PR.Number == 42 && d.PR.State == api.PROpen })
+	if d.PR.Branch != "jove/recipe-app-1-2" || d.AttemptLog[0].PRURL != "https://github.com/weekend-org/recipe-app/pull/41" ||
+		d.AttemptLog[1].PRURL != d.PR.URL {
+		t.Fatalf("new PR %+v, attempts %+v", d.PR, d.AttemptLog)
+	}
+}

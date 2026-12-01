@@ -23,10 +23,16 @@ type Publication struct {
 	InstallationID int64  // 0 if the GitHub App has been uninstalled since
 	BaseSHA        string
 	Files          []PublishFile
-	// Current is false once the task has moved on (it was canceled, say)
-	// since the attempt finished, so there's no point opening the PR.
-	Current bool
+	// Current is false once the task has moved on since the attempt finished
+	// (it was canceled, or sent back with changes requested), so there's no
+	// point opening the PR. TaskStatus says where it went.
+	Current    bool
+	TaskStatus string
 }
+
+// prSuperseded is what a pull request says once jove has closed it because
+// someone requested changes.
+const prSuperseded = "jove closed it: changes were requested, and the task's next attempt opens a new pull request"
 
 // PublishFile is one file to commit; Deleted files have no mode or content.
 type PublishFile struct {
@@ -63,7 +69,7 @@ func (s *Store) Publication(ctx context.Context, attemptID int64) (Publication, 
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.number, po.handle, pr.name, t.number, t.title, a.summary, ru.handle, r.name, r.agent,
 		       a.github_repo, COALESCE(a.github_installation_id, 0), a.base_sha,
-		       t.status = 'review' AND a.id = `+latestSuccess("t.id")+`
+		       t.status = 'review' AND a.id = `+latestSuccess("t.id")+`, t.status
 		FROM task_attempts a
 		JOIN tasks t ON t.id = a.task_id
 		JOIN projects pr ON pr.id = t.project_id
@@ -72,7 +78,7 @@ func (s *Store) Publication(ctx context.Context, attemptID int64) (Publication, 
 		JOIN owners ru ON ru.id = r.user_id
 		WHERE a.id = ? AND a.pr_state = 'opening'`, attemptID).Scan(
 		&p.Attempt, &p.Owner, &p.Project, &p.Task, &p.Title, &p.Summary, &p.RunnerOwner, &p.RunnerName, &p.Agent,
-		&p.Repo, &p.InstallationID, &p.BaseSHA, &p.Current)
+		&p.Repo, &p.InstallationID, &p.BaseSHA, &p.Current, &p.TaskStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Publication{}, errorf(ErrNotFound, "attempt %d has no pull request waiting to be opened", attemptID)
 	}
@@ -96,9 +102,11 @@ func (s *Store) Publication(ctx context.Context, attemptID int64) (Publication, 
 }
 
 // PROpened records the pull request jove opened for an attempt, and lets go
-// of the attempt's files.
-func (s *Store) PROpened(ctx context.Context, attemptID int64, number int, url, branch string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+// of the attempt's files. If the task moved on while jove was opening it
+// (someone requested changes, or canceled it), the pull request is queued
+// to be closed again, like any superseded one, and PROpened reports true.
+func (s *Store) PROpened(ctx context.Context, attemptID int64, number int, url, branch string) (superseded bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 			UPDATE task_attempts SET pr_state = 'open', pr_number = ?, pr_url = ?, pr_branch = ?, pr_error = ''
 			WHERE id = ? AND pr_state = 'opening'`, number, url, branch, attemptID)
@@ -115,8 +123,45 @@ func (s *Store) PROpened(ctx context.Context, attemptID int64, number int, url, 
 		if err != nil {
 			return err
 		}
-		return s.event(ctx, tx, 0, "task.pr_opened", eventRefs{project: a.projectID, task: a.taskID})
+		if err := s.event(ctx, tx, 0, "task.pr_opened", eventRefs{project: a.projectID, task: a.taskID}); err != nil {
+			return err
+		}
+		var current bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT status = 'review' AND `+latestSuccess("tasks.id")+` = ? FROM tasks WHERE id = ?`,
+			attemptID, a.taskID).Scan(&current); err != nil || current {
+			return err
+		}
+		superseded = true
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO superseded_prs (task_id, number, url, branch, created_at) VALUES (?, ?, ?, ?, ?)`,
+			a.taskID, number, url, branch, s.now().UnixMilli())
+		return err
 	})
+	return superseded, err
+}
+
+// PRRepo finds where a task's pull request lives: the repository, and the
+// GitHub App installation, of the attempt that opened it. ok is false if no
+// attempt of the task opened a pull request with that number.
+func (s *Store) PRRepo(ctx context.Context, taskID int64, number int) (repo string, installationID int64, ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT github_repo, COALESCE(github_installation_id, 0) FROM task_attempts
+		WHERE task_id = ? AND pr_number = ? ORDER BY id DESC LIMIT 1`, taskID, number).Scan(&repo, &installationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	return repo, installationID, err == nil, err
+}
+
+// PRSuperseded records that jove closed a task's pull request on GitHub
+// because someone requested changes. The task itself is already back in the
+// queue; its next attempt opens a new pull request.
+func (s *Store) PRSuperseded(ctx context.Context, taskID int64, number int) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE task_attempts SET pr_state = 'closed', pr_error = ?
+		WHERE task_id = ? AND pr_number = ? AND pr_state IN ('opening', 'open')`, prSuperseded, taskID, number)
+	return err
 }
 
 // PRFailed records that jove gave up opening an attempt's pull request, and
@@ -162,8 +207,10 @@ type PRChange struct {
 // ApplyPRChange updates the attempt whose pull request changed, and its task
 // if that's the pull request the task is waiting on: merged means done;
 // closed without merging means failed, so it can be retried; reopened means
-// back to review. It reports false for pull requests jove didn't open.
-// Repeated deliveries of the same change do nothing.
+// back to review. A superseded pull request (someone requested changes, so
+// the task is back in the queue with feedback) never moves its task. It
+// reports false for pull requests jove didn't open. Repeated deliveries of
+// the same change do nothing.
 func (s *Store) ApplyPRChange(ctx context.Context, c PRChange) (bool, error) {
 	var kind, prError string
 	switch c.State {
@@ -180,12 +227,13 @@ func (s *Store) ApplyPRChange(ctx context.Context, c PRChange) (bool, error) {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var a attemptRow
 		var prState, status string
-		var current bool
+		var current, superseded bool
 		err := tx.QueryRowContext(ctx, `
-			SELECT a.id, a.task_id, t.project_id, a.pr_state, t.status, a.id = `+latestSuccess("a.task_id")+`
+			SELECT a.id, a.task_id, t.project_id, a.pr_state, t.status, a.id = `+latestSuccess("a.task_id")+`,
+			       EXISTS (SELECT 1 FROM superseded_prs x WHERE x.task_id = a.task_id AND x.number = a.pr_number)
 			FROM task_attempts a JOIN tasks t ON t.id = a.task_id
 			WHERE a.github_repo_id = ? AND a.pr_number = ?
-			ORDER BY a.id DESC LIMIT 1`, c.RepoID, c.Number).Scan(&a.id, &a.taskID, &a.projectID, &prState, &status, &current)
+			ORDER BY a.id DESC LIMIT 1`, c.RepoID, c.Number).Scan(&a.id, &a.taskID, &a.projectID, &prState, &status, &current, &superseded)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -196,9 +244,12 @@ func (s *Store) ApplyPRChange(ctx context.Context, c PRChange) (bool, error) {
 		if prState == c.State {
 			return nil
 		}
+		if superseded && c.State == api.PRClosed {
+			prError = prSuperseded
+		}
 		newStatus := ""
 		switch {
-		case !current:
+		case !current, superseded:
 		case c.State == api.PRMerged && (status == api.StatusReview || status == api.StatusFailed):
 			newStatus = api.StatusDone
 		case c.State == api.PRClosed && status == api.StatusReview:
