@@ -22,16 +22,19 @@ func newServer(t *testing.T) (*client.Client, string) {
 }
 
 // newServerWith starts a server with cfg (store, user and logger filled in)
-// and its lease sweeper.
+// and its lease sweeper. A test can bring its own cfg.Store.
 func newServerWith(t *testing.T, cfg server.Config) (*client.Client, string, *server.Server) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	st, err := store.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatal(err)
+	st := cfg.Store
+	if st == nil {
+		var err error
+		if st, err = store.Open(ctx, ":memory:"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
 	}
-	t.Cleanup(func() { st.Close() })
 	dev, err := st.EnsureUser(ctx, "dev")
 	if err != nil {
 		t.Fatal(err)

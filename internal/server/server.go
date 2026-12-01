@@ -417,6 +417,12 @@ func (s *Server) nextTask(w http.ResponseWriter, r *http.Request, runner store.R
 			s.log.Warn("recording end of poll", "err", err)
 		}
 	}()
+	var capTimer *time.Timer
+	defer func() {
+		if capTimer != nil {
+			capTimer.Stop()
+		}
+	}()
 	for {
 		changed := s.hub.wait()
 		claim, ok, err := s.store.ClaimTask(r.Context(), runner, s.cfg.Lease)
@@ -433,8 +439,24 @@ func (s *Server) nextTask(w http.ResponseWriter, r *http.Request, runner store.R
 			s.reply(w, http.StatusOK, claim)
 			return
 		}
+		// A runner at a daily cap gets nothing until the cap lifts. Nothing
+		// notifies the hub when that happens, so set an alarm for it.
+		rest, err := s.store.RestingFor(r.Context(), runner)
+		if err != nil {
+			s.respond(w, r, 0, nil, err)
+			return
+		}
+		var capLifts <-chan time.Time
+		if rest > 0 {
+			if capTimer != nil {
+				capTimer.Stop()
+			}
+			capTimer = time.NewTimer(rest)
+			capLifts = capTimer.C
+		}
 		select {
 		case <-changed:
+		case <-capLifts:
 		case <-timeout.C:
 			w.WriteHeader(http.StatusNoContent)
 			return
