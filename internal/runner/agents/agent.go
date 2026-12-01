@@ -32,7 +32,8 @@ type Checker interface {
 var Real = []string{"claude", "codex", "opencode"}
 
 // New returns the real agent called name. With trust, the agent may run
-// commands; see each agent's documentation for exactly what that allows.
+// commands when it runs outside a sandbox; see each agent's documentation
+// for exactly what that allows. In a sandbox (Job.Box) it always may.
 func New(name string, trust bool) (Agent, bool) {
 	switch name {
 	case "claude":
@@ -55,6 +56,10 @@ type Job struct {
 	// when the project has no repository, which only the fake agent allows.
 	Dir  string
 	Repo string // owner/name
+	// Box, if set, runs a real agent in the task's sandbox, where it may run
+	// commands whatever its Trust. Nil runs it directly, in its restricted
+	// mode or, with Trust, its trusted one.
+	Box *Box
 }
 
 // Result is what an agent reports when it finishes.

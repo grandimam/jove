@@ -3,9 +3,12 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -20,6 +23,12 @@ import (
 //
 // With Trust, it runs with --sandbox danger-full-access: commands run as you,
 // with no sandbox and with network access.
+//
+// In the task's sandbox (Job.Box) it runs with
+// --dangerously-bypass-approvals-and-sandbox whatever Trust says: Codex's
+// own Seatbelt sandbox can't nest in jove's, and jove's is the boundary.
+// It gets a copy of its login (auth.json) in a scratch CODEX_HOME; a
+// refreshed login is copied back only if it's still the same account.
 type Codex struct {
 	Trust bool
 	Bin   string // defaults to "codex"
@@ -58,26 +67,127 @@ func (c *Codex) args(dir, lastMessage string) []string {
 	return append(args, "-")
 }
 
-func (c *Codex) Run(ctx context.Context, job Job, log io.Writer) (Result, error) {
-	// The final message goes to a file outside the clone, so it isn't
-	// mistaken for one of the agent's changes.
-	f, err := os.CreateTemp("", "jove-codex-last-message-*.txt")
-	if err != nil {
-		return Result{}, fmt.Errorf("couldn't create a file for codex's final message: %w", err)
-	}
-	lastMessage := f.Name()
-	f.Close()
-	defer os.Remove(lastMessage)
+// sandboxArgs is the command line in the sandbox. The prompt comes on
+// standard input ("-"); nothing of the session is kept (--ephemeral).
+func (c *Codex) sandboxArgs(dir, lastMessage string) []string {
+	return []string{"exec", "--dangerously-bypass-approvals-and-sandbox", "--ephemeral", "--json", "--color", "never",
+		"--cd", dir, "--output-last-message", lastMessage, "-"}
+}
 
+// codexHosts: chatgpt.com is the API for ChatGPT sign-in, auth.openai.com
+// refreshes it, and api.openai.com is for API keys.
+var codexHosts = []string{"chatgpt.com", "auth.openai.com", "api.openai.com"}
+
+// sandboxSetup prepares a sandboxed run, with the login copied into a
+// scratch CODEX_HOME. Pointing CODEX_HOME at your own ~/.codex instead
+// would need it writable, which would let a task rewrite config.toml.
+func (c *Codex) sandboxSetup(job Job, lastMessage string) (*setup, error) {
+	box := job.Box
+	codexHome := filepath.Join(box.Home, ".codex")
+	if err := os.MkdirAll(codexHome, 0o700); err != nil {
+		return nil, err
+	}
+	st := &setup{
+		args:  c.sandboxArgs(job.Dir, lastMessage),
+		env:   []string{"CODEX_HOME=" + codexHome},
+		hosts: codexHosts,
+		roots: []string{filepath.Join(box.userHome(), ".codex", "packages")}, // the standalone installer
+	}
+	real := codexAuthPath(box)
+	l, err := copyLoginIn(c.Name(), box, real, filepath.Join(codexHome, "auth.json"), checkCodexLogin)
+	switch {
+	case err == nil:
+		st.logins = append(st.logins, l)
+	case errors.Is(err, fs.ErrNotExist) && box.os() == "darwin":
+		// cli_auth_credentials_store = "keyring" (or "auto") keeps it in
+		// the Keychain instead.
+		if err := linkKeychains(box); err != nil {
+			return nil, fmt.Errorf("couldn't make codex's Keychain login reachable in the sandbox: %w", err)
+		}
+		st.keychain = true
+		st.notes = append(st.notes, "no "+real+", so codex looks for its login in your Keychain, read-only")
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("codex's login isn't in %s, so the sandbox can't use it. Sign in with `codex login`, keeping the login in a file (cli_auth_credentials_store = \"file\")", real)
+	default:
+		return nil, err
+	}
+	return st, nil
+}
+
+// codexAuthPath is where Codex keeps your login: $CODEX_HOME/auth.json,
+// or ~/.codex/auth.json.
+func codexAuthPath(box *Box) string {
+	if h := box.getenv("CODEX_HOME"); filepath.IsAbs(h) {
+		return filepath.Join(h, "auth.json")
+	}
+	return filepath.Join(box.userHome(), ".codex", "auth.json")
+}
+
+// codexLogin is the part of auth.json that says whose login it is.
+type codexLogin struct {
+	APIKey *string `json:"OPENAI_API_KEY"`
+	Tokens *struct {
+		AccountID string `json:"account_id"`
+	} `json:"tokens"`
+}
+
+// checkCodexLogin accepts a refreshed auth.json only for the same account:
+// otherwise a task could sign your Codex in to someone else's account, which
+// would send them your later sessions.
+func checkCodexLogin(orig, changed []byte) error {
+	var a, b codexLogin
+	if err := json.Unmarshal(orig, &a); err != nil {
+		return fmt.Errorf("the original isn't valid JSON: %w", err)
+	}
+	if err := json.Unmarshal(changed, &b); err != nil {
+		return errors.New("the agent's version isn't valid JSON")
+	}
+	account := func(l codexLogin) (string, bool) {
+		if l.Tokens == nil {
+			return "", false
+		}
+		return l.Tokens.AccountID, true
+	}
+	aID, aTokens := account(a)
+	bID, bTokens := account(b)
+	if aTokens != bTokens || aID != bID {
+		return errors.New("it's signed in to a different account (tokens.account_id changed)")
+	}
+	if (a.APIKey == nil) != (b.APIKey == nil) || (a.APIKey != nil && *a.APIKey != *b.APIKey) {
+		return errors.New("its API key changed")
+	}
+	return nil
+}
+
+func (c *Codex) Run(ctx context.Context, job Job, log io.Writer) (Result, error) {
 	log = syncLog(log)
 	p := &codexParser{log: log}
-	tail, err := command{
+	cmd := command{
 		agent: c.Name(),
 		bin:   c.bin(),
-		args:  c.args(job.Dir, lastMessage),
 		dir:   job.Dir,
 		stdin: job.Prompt,
-	}.run(ctx, log, p.line)
+	}
+	var lastMessage string
+	if job.Box != nil {
+		// In the scratch home, the one place outside the clone the agent
+		// can write.
+		lastMessage = filepath.Join(job.Box.Home, "codex-last-message.txt")
+		cmd.box = job.Box
+		cmd.prepare = func() (*setup, error) { return c.sandboxSetup(job, lastMessage) }
+	} else {
+		// The final message goes to a file outside the clone, so it isn't
+		// mistaken for one of the agent's changes.
+		f, err := os.CreateTemp("", "jove-codex-last-message-*.txt")
+		if err != nil {
+			return Result{}, fmt.Errorf("couldn't create a file for codex's final message: %w", err)
+		}
+		lastMessage = f.Name()
+		f.Close()
+		defer os.Remove(lastMessage)
+		cmd.args = c.args(job.Dir, lastMessage)
+	}
+	tail, err := cmd.run(ctx, log, p.line)
 	if ctx.Err() != nil {
 		return Result{}, err
 	}
@@ -89,7 +199,13 @@ func (c *Codex) Run(ctx context.Context, job Job, log io.Writer) (Result, error)
 		return Result{}, failure(c.Name(), err, reported, tail)
 	}
 	summary := p.lastText
-	if b, err := os.ReadFile(lastMessage); err == nil && strings.TrimSpace(string(b)) != "" {
+	read := os.ReadFile
+	if job.Box != nil {
+		// The agent could have swapped the file for a link to one it
+		// can't read, such as an SSH key.
+		read = func(path string) ([]byte, error) { return readInside(path, job.Box.Home) }
+	}
+	if b, err := read(lastMessage); err == nil && strings.TrimSpace(string(b)) != "" {
 		summary = string(b)
 	}
 	return Result{Summary: strings.TrimSpace(summary)}, nil

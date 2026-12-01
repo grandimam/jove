@@ -3,7 +3,12 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -17,6 +22,9 @@ import (
 //
 // With Trust, it may also run shell commands as you, use the web and start
 // subagents.
+//
+// In the task's sandbox (Job.Box) it gets those trusted permissions whatever
+// Trust says, since the sandbox is the boundary.
 type Opencode struct {
 	Trust bool
 	Bin   string // defaults to "opencode"
@@ -61,21 +69,109 @@ func (o *Opencode) env() []string {
 	if o.Trust {
 		perm = opencodeTrusted
 	}
+	return opencodeConfig(perm)
+}
+
+func opencodeConfig(perm string) []string {
 	config := `{"permission":` + perm + `,"agent":{"build":{"permission":` + perm + `}}}`
 	return []string{"OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_CONFIG_CONTENT=" + config}
+}
+
+// opencodeProviderHosts are where each of opencode's providers lives, by
+// the name its login has in auth.json.
+var opencodeProviderHosts = map[string][]string{
+	"opencode":       {"opencode.ai", "*.opencode.ai"},
+	"opencode-go":    {"opencode.ai", "*.opencode.ai"},
+	"anthropic":      {"api.anthropic.com", "console.anthropic.com"},
+	"openai":         {"api.openai.com", "auth.openai.com", "chatgpt.com"},
+	"openrouter":     {"openrouter.ai"},
+	"github-copilot": {"api.githubcopilot.com", "*.githubcopilot.com", "api.github.com"},
+	"google":         {"generativelanguage.googleapis.com"},
+	"groq":           {"api.groq.com"},
+	"mistral":        {"api.mistral.ai"},
+	"deepseek":       {"api.deepseek.com"},
+	"xai":            {"api.x.ai"},
+	"togetherai":     {"api.together.xyz"},
+	"fireworks-ai":   {"api.fireworks.ai"},
+	"cerebras":       {"api.cerebras.ai"},
+}
+
+// sandboxSetup prepares a sandboxed run: the shell, web and subagents are
+// allowed, since the sandbox is the boundary, and the repository's own
+// opencode config still isn't loaded. opencode gets a copy of its login
+// (auth.json), copied back if a provider's tokens were refreshed, and may
+// reach models.dev (its model list) and the hosts of the providers it's
+// signed in to.
+func (o *Opencode) sandboxSetup(job Job) (*setup, error) {
+	box := job.Box
+	st := &setup{
+		args:  o.args(job.Dir),
+		env:   opencodeConfig(opencodeTrusted),
+		hosts: []string{"models.dev"},
+		roots: []string{filepath.Join(box.userHome(), ".opencode")}, // the installer
+	}
+	real := opencodeAuthPath(box)
+	l, err := copyLoginIn(o.Name(), box, real, filepath.Join(box.Home, ".local", "share", "opencode", "auth.json"),
+		sameLoginExcept("access", "refresh", "expires"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		st.hosts = append(st.hosts, opencodeProviderHosts["opencode"]...)
+		st.notes = append(st.notes, "opencode has no saved login ("+real+"), so it can only use providers that need none")
+		return st, nil
+	case err != nil:
+		return nil, err
+	}
+	st.logins = append(st.logins, l)
+	var providers map[string]json.RawMessage
+	_ = json.Unmarshal(l.orig, &providers)
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var unknown []string
+	for _, name := range names {
+		hosts, ok := opencodeProviderHosts[name]
+		if !ok {
+			unknown = append(unknown, name)
+		}
+		for _, h := range hosts {
+			if !slices.Contains(st.hosts, h) {
+				st.hosts = append(st.hosts, h)
+			}
+		}
+	}
+	if len(unknown) > 0 {
+		st.notes = append(st.notes, "jove doesn't know where opencode's provider "+strings.Join(unknown, ", ")+" lives, so the sandbox blocks it; blocked connections are listed below")
+	}
+	return st, nil
+}
+
+// opencodeAuthPath is where opencode keeps your logins:
+// $XDG_DATA_HOME/opencode/auth.json, or ~/.local/share/opencode/auth.json.
+func opencodeAuthPath(box *Box) string {
+	if d := box.getenv("XDG_DATA_HOME"); filepath.IsAbs(d) {
+		return filepath.Join(d, "opencode", "auth.json")
+	}
+	return filepath.Join(box.userHome(), ".local", "share", "opencode", "auth.json")
 }
 
 func (o *Opencode) Run(ctx context.Context, job Job, log io.Writer) (Result, error) {
 	log = syncLog(log)
 	p := &opencodeParser{log: log}
-	tail, err := command{
+	cmd := command{
 		agent: o.Name(),
 		bin:   o.bin(),
 		args:  o.args(job.Dir),
 		dir:   job.Dir,
 		env:   o.env(),
 		stdin: job.Prompt,
-	}.run(ctx, log, p.line)
+	}
+	if job.Box != nil {
+		cmd.box = job.Box
+		cmd.prepare = func() (*setup, error) { return o.sandboxSetup(job) }
+	}
+	tail, err := cmd.run(ctx, log, p.line)
 	if ctx.Err() != nil {
 		return Result{}, err
 	}

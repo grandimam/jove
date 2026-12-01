@@ -3,8 +3,11 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"strings"
 )
 
@@ -19,6 +22,13 @@ import (
 //
 // With Trust, it runs with --dangerously-skip-permissions instead: Claude
 // Code may run any shell command as you, anywhere on this machine.
+//
+// In the task's sandbox (Job.Box) it runs with --permission-mode
+// bypassPermissions whatever Trust says, since the sandbox is the boundary.
+// Its login comes from CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY) in the
+// runner's environment, passed on and never stored; without one, from the
+// macOS Keychain, read-only, or on Linux from a copy of
+// ~/.claude/.credentials.json.
 type Claude struct {
 	Trust bool
 	Bin   string // defaults to "claude"
@@ -53,17 +63,95 @@ func (c *Claude) args() []string {
 	return append(args, "--restricted", "--permission-mode", "acceptEdits", "--permission-prompts", "none")
 }
 
+// sandboxArgs is the command line in the sandbox, which is the boundary, so
+// Claude Code's own permission checks are off. Its own sandbox can't nest in
+// ours, and stays off.
+func (c *Claude) sandboxArgs() []string {
+	return []string{"--print", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
+		"--permission-mode", "bypassPermissions", "--no-session-persistence"}
+}
+
+// claudeHosts are Claude Code's API and its login refresh.
+var claudeHosts = []string{"api.anthropic.com", "platform.claude.com"}
+
+// sandboxSetup prepares a sandboxed run. CLAUDE_CONFIG_DIR stays unset:
+// Claude Code names its Keychain item after it, so changing it would lose
+// the login. The scratch home means your settings, hooks, MCP servers and
+// CLAUDE.md aren't loaded and can't be changed.
+func (c *Claude) sandboxSetup(box *Box) (*setup, error) {
+	st := &setup{
+		args:  c.sandboxArgs(),
+		env:   []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1"},
+		hosts: claudeHosts,
+		roots: []string{filepath.Join(box.userHome(), ".local", "share", "claude")}, // the native installer
+	}
+	var passed []string
+	for _, key := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+		if v := box.getenv(key); v != "" {
+			st.env = append(st.env, key+"="+v)
+			box.secret(v)
+			passed = append(passed, key)
+		}
+	}
+	if len(passed) > 0 {
+		st.notes = append(st.notes, "signed in with "+strings.Join(passed, " and ")+" from the runner's environment")
+		return st, nil
+	}
+
+	if box.os() == "darwin" {
+		// The Keychain, read-only: writing would need ~/Library/Keychains
+		// writable, which would let a task delete it.
+		if err := linkKeychains(box); err != nil {
+			return nil, fmt.Errorf("couldn't make claude's Keychain login reachable in the sandbox: %w", err)
+		}
+		st.keychain = true
+		st.notes = append(st.notes, "using claude's login from your Keychain, read-only (for public groups, `claude setup-token` and CLAUDE_CODE_OAUTH_TOKEN are safer)")
+		st.after = func(log io.Writer) {
+			// A refreshed login can't be saved to the Keychain from the
+			// sandbox, so Claude Code falls back to a file in the scratch
+			// home, which goes with the task. jove doesn't write it to the
+			// Keychain: nothing in it shows it's still your account.
+			b, err := readInside(filepath.Join(box.Home, ".claude", ".credentials.json"), box.Home)
+			if err != nil {
+				return
+			}
+			for _, s := range loginStrings(b) {
+				box.secret(s)
+			}
+			say(log, "claude refreshed its login during the task and couldn't save it to your Keychain from the sandbox. If claude asks you to sign in again, run `claude` once; `claude setup-token` and CLAUDE_CODE_OAUTH_TOKEN avoid this")
+		}
+		return st, nil
+	}
+
+	real := filepath.Join(box.userHome(), ".claude", ".credentials.json")
+	l, err := copyLoginIn(c.Name(), box, real, filepath.Join(box.Home, ".claude", ".credentials.json"),
+		sameLoginExcept("accessToken", "refreshToken", "expiresAt"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("claude's login isn't in %s, so the sandbox can't use it. Run `claude setup-token` and start the runner with CLAUDE_CODE_OAUTH_TOKEN set", real)
+	}
+	if err != nil {
+		return nil, err
+	}
+	st.logins = append(st.logins, l)
+	return st, nil
+}
+
 func (c *Claude) Run(ctx context.Context, job Job, log io.Writer) (Result, error) {
 	log = syncLog(log)
 	p := &claudeParser{log: log}
-	tail, err := command{
+	cmd := command{
 		agent: c.Name(),
 		bin:   c.bin(),
 		args:  c.args(),
 		dir:   job.Dir,
 		unset: []string{"CLAUDECODE"}, // set inside a Claude Code session; it would refuse to start
 		stdin: job.Prompt,
-	}.run(ctx, log, p.line)
+	}
+	if job.Box != nil {
+		cmd.box = job.Box
+		cmd.prepare = func() (*setup, error) { return c.sandboxSetup(job.Box) }
+	}
+	tail, err := cmd.run(ctx, log, p.line)
 	if ctx.Err() != nil {
 		return Result{}, err
 	}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,12 @@ type command struct {
 	env   []string // added to the inherited environment, overriding it
 	unset []string // inherited variables to leave out
 	stdin string   // the prompt
+
+	// box, if set, runs the agent in the task's sandbox instead, with
+	// what prepare returns (once the program is found) in place of args,
+	// env and unset.
+	box     *Box
+	prepare func() (*setup, error)
 }
 
 // run starts the command in its directory, feeds it the prompt on standard
@@ -43,6 +50,12 @@ func (c command) run(ctx context.Context, log io.Writer, onLine func(line []byte
 	path, err := exec.LookPath(c.bin)
 	if err != nil {
 		return "", notInstalled(c.agent, c.bin)
+	}
+	if c.box != nil {
+		if path, err = filepath.Abs(path); err != nil {
+			return "", err
+		}
+		return c.runBoxed(ctx, path, log, onLine)
 	}
 	cmd := exec.CommandContext(ctx, path, c.args...)
 	cmd.Dir = c.dir
