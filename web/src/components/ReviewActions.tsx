@@ -3,6 +3,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { CommentForm } from "@/components/CommentForm"
 import { StatusIcon } from "@/components/icons"
+import { prLink } from "@/components/pr"
 import { Button } from "@/components/ui/button"
 import { openPR, useApprove, useRequestChanges } from "@/lib/review"
 import type { TaskDetail } from "@/lib/types"
@@ -16,6 +17,7 @@ export function ReviewActions({ task, owner, project }: { task: TaskDetail; owne
   const requestChanges = useRequestChanges(owner, project, task.number)
   if (task.status !== "review" || !task.can?.review) return null
   const pr = openPR(task)
+  const url = prLink(pr)
 
   return (
     <section className="grid gap-3 rounded-lg border bg-muted/40 p-3" aria-label="Review">
@@ -26,7 +28,7 @@ export function ReviewActions({ task, owner, project }: { task: TaskDetail; owne
             <span className="text-[13px] font-medium">Ready for review</span>
             <span className="text-xs text-muted-foreground">
               {pr
-                ? "Merging the pull request on GitHub marks this task done."
+                ? "Merge it on GitHub to finish, or send it back with feedback."
                 : "Approve to mark it done, or send it back with feedback."}
             </span>
           </div>
@@ -37,9 +39,9 @@ export function ReviewActions({ task, owner, project }: { task: TaskDetail; owne
               <Undo2 /> Request changes
             </Button>
             {pr ? (
-              pr.url ? (
+              url ? (
                 <Button asChild size="sm" className="h-7">
-                  <a href={pr.url} target="_blank" rel="noopener noreferrer">
+                  <a href={url} target="_blank" rel="noopener noreferrer">
                     <GitMerge /> Merge the PR on GitHub <ExternalLink className="size-3 opacity-70" />
                   </a>
                 </Button>

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { request } from "./api"
 import { keys } from "./queries"
-import type { Task, TaskComment, TaskDetail } from "./types"
+import type { PullRequest, Task, TaskComment, TaskDetail } from "./types"
 
 // Review: comments on a task, approving it, and requesting changes.
 
@@ -31,12 +31,10 @@ export const REVIEW_EVENT_TEXT: Record<string, string> = {
   "task.pr_superseded": "set aside the open pull request",
 }
 
-type OpenPR = { url?: string; number?: number }
-
 // openPR returns the task's pull request while it's open or being opened.
 // Merging it on GitHub, not approving here, is what marks the task done.
-export function openPR(task: Task): OpenPR | undefined {
-  const pr = (task as Task & { pr?: OpenPR & { state: string } }).pr
+export function openPR(task: Task): PullRequest | undefined {
+  const pr = task.pr
   return pr && (pr.state === "opening" || pr.state === "open") ? pr : undefined
 }
 

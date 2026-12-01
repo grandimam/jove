@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { commentRights, openPR, REVIEW_EVENT_TEXT } from "./review"
-import type { Task, TaskAbilities, TaskComment } from "./types"
+import type { PullRequest, Task, TaskAbilities, TaskComment } from "./types"
 
-const task = (pr?: { state: string; url?: string }): Task =>
-  ({
-    project: "g/p", number: 1, title: "t", tags: [], priority: "normal", status: "review",
-    created_by: "dev", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", attempts: 1, pr,
-  }) as Task
+const task = (pr?: PullRequest): Task => ({
+  project: "g/p", number: 1, title: "t", tags: [], priority: "normal", status: "review",
+  created_by: "dev", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", attempts: 1, pr,
+})
 
 const comment = (author: string): TaskComment => ({
   id: 1, author, kind: "comment", body: "hi", created_at: "2026-12-01T00:00:00Z",
@@ -19,7 +18,7 @@ describe("openPR", () => {
     expect(openPR(task())).toBeUndefined()
     expect(openPR(task({ state: "opening" }))).toEqual({ state: "opening" })
     expect(openPR(task({ state: "open", url: "https://github.com/x/y/pull/7" }))?.url).toBe("https://github.com/x/y/pull/7")
-    for (const state of ["merged", "closed", "failed"]) expect(openPR(task({ state }))).toBeUndefined()
+    for (const state of ["merged", "closed", "failed"] as const) expect(openPR(task({ state }))).toBeUndefined()
   })
 })
 
