@@ -50,3 +50,14 @@ release: check web
 .PHONY: deploy
 deploy: check
 	./deploy/deploy.sh
+
+# Backups (docs/operations.md), with the same JOVE_DEPLOY_HOST and
+# JOVE_DEPLOY_KEY as deploy:
+#   make backup-setup   install the daily backup on the host without redeploying jove
+#   make backup-pull    copy the newest backup to ~/jove-backups/
+.PHONY: backup-setup backup-pull
+backup-setup:
+	./deploy/backups.sh setup
+
+backup-pull:
+	./deploy/backups.sh pull
