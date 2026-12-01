@@ -596,4 +596,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2}}'
 		t.Errorf("the refreshed login wasn't saved: %s", got)
 	}
 	logHas(t, log.String(), "saved codex's refreshed login back")
+	if _, err := os.Lstat(filepath.Join(h.scratch, ".codex", "auth.json")); err == nil {
+		t.Error("the copy of the login was left in the scratch home")
+	}
 }

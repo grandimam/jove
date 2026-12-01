@@ -120,6 +120,7 @@ func (c command) runBoxed(ctx context.Context, path string, log io.Writer, onLin
 	defer func() {
 		for _, l := range st.logins {
 			l.putBack(log)
+			os.Remove(l.inside) // not left behind in a task directory kept for debugging
 		}
 		if st.after != nil {
 			st.after(log)

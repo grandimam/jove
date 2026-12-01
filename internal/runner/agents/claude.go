@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -111,13 +112,15 @@ func (c *Claude) sandboxSetup(box *Box) (*setup, error) {
 			// sandbox, so Claude Code falls back to a file in the scratch
 			// home, which goes with the task. jove doesn't write it to the
 			// Keychain: nothing in it shows it's still your account.
-			b, err := readInside(filepath.Join(box.Home, ".claude", ".credentials.json"), box.Home)
+			creds := filepath.Join(box.Home, ".claude", ".credentials.json")
+			b, err := readInside(creds, box.Home)
 			if err != nil {
 				return
 			}
 			for _, s := range loginStrings(b) {
 				box.secret(s)
 			}
+			os.Remove(creds)
 			say(log, "claude refreshed its login during the task and couldn't save it to your Keychain from the sandbox. If claude asks you to sign in again, run `claude` once; `claude setup-token` and CLAUDE_CODE_OAUTH_TOKEN avoid this")
 		}
 		return st, nil
