@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-    <img src="docs/assets/logo-light.svg" width="112" height="112" alt="jove logo: a banded planet, like a synthwave sun, with one moon">
+    <img src="docs/assets/logo-light.svg" width="112" height="112" alt="jove logo: a banded planet, like a synthwave sun">
   </picture>
 </p>
 
