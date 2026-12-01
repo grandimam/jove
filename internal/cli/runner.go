@@ -194,8 +194,9 @@ func runnerListCmd(g *globals) *cobra.Command {
 				}
 				tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 				fmt.Fprintln(tw, "RUNNER\tAGENT\tSTATUS\tWORKING ON\tSERVES")
+				now := time.Now()
 				for _, r := range runners {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, agentAndSandbox(r), runnerStatus(r), orDash(r.Current), strings.Join(r.Projects, ", "))
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, agentAndSandbox(r), runnerStatus(r, now), orDash(r.Current), strings.Join(r.Projects, ", "))
 				}
 				tw.Flush()
 			})
@@ -203,16 +204,36 @@ func runnerListCmd(g *globals) *cobra.Command {
 	}
 }
 
-func runnerStatus(r api.Runner) string {
+// runnerStatus is what a runner is doing at now. A runner resting at a daily
+// cap is online but takes no tasks until the cap lifts; a busy one is still
+// finishing the task that reached it.
+func runnerStatus(r api.Runner, now time.Time) string {
 	switch {
 	case r.Online && r.Current != "":
 		return "● busy"
+	case r.Online && r.CappedUntil != nil && r.CappedUntil.After(now):
+		return "● resting " + restingUntil(*r.CappedUntil, r.CappedBy, now)
 	case r.Online:
 		return "● idle"
 	case r.LastSeenAt != nil:
 		return "○ offline, seen " + ago(*r.LastSeenAt)
 	}
 	return "○ offline"
+}
+
+// restingUntil says when a daily cap lifts, in local time, and which cap it
+// is: "until 14:00 (daily task cap)", with the date if it isn't today.
+func restingUntil(until time.Time, by string, now time.Time) string {
+	until, now = until.Local(), now.Local()
+	layout := "15:04"
+	if y, m, d := until.Date(); y != now.Year() || m != now.Month() || d != now.Day() {
+		layout = "Jan 2 15:04"
+	}
+	why := "daily task cap"
+	if by == api.CapAgentTime {
+		why = "daily agent time cap"
+	}
+	return fmt.Sprintf("until %s (%s)", until.Format(layout), why)
 }
 
 var notHandleChars = regexp.MustCompile(`[^a-z0-9]+`)
