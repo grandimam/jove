@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import { Link } from "react-router"
 import { Tag } from "@/components/badges"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
+import { PRIndicator } from "@/components/pr"
 import { EmptyState, ErrorState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -81,6 +82,7 @@ function Row({ task }: { task: Task }) {
           {task.runner}
         </span>
       )}
+      {task.pr && <PRIndicator pr={task.pr} />}
       <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{ago(task.updated_at)}</span>
     </Link>
   )

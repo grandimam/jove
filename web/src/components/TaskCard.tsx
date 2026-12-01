@@ -1,6 +1,7 @@
 import { Link } from "react-router"
 import { Tag } from "@/components/badges"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
+import { PRIndicator } from "@/components/pr"
 import type { Task } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -15,12 +16,15 @@ export function TaskCard({ task }: { task: Task }) {
     >
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="tabular-nums">#{task.number}</span>
-        {task.status === "running" && task.runner && (
-          <span className="ml-auto flex min-w-0 items-center gap-1.5">
-            <span className="truncate">{task.runner}</span>
-            <Avatar name={task.runner} className="size-4 text-[9px]" />
-          </span>
-        )}
+        <span className="ml-auto flex min-w-0 items-center gap-2">
+          {task.status === "running" && task.runner && (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate">{task.runner}</span>
+              <Avatar name={task.runner} className="size-4 text-[9px]" />
+            </span>
+          )}
+          {task.pr && <PRIndicator pr={task.pr} />}
+        </span>
       </div>
       <div className="mt-1.5 flex items-start gap-2">
         <StatusIcon status={task.status} className="mt-[2px]" />
