@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
@@ -222,6 +223,7 @@ function GroupSettings({ group, open, onOpenChange }: { group: Group; open: bool
   const update = useUpdateGroup(group.handle)
   const [description, setDescription] = useState(group.description ?? "")
   const [visibility, setVisibility] = useState(group.visibility)
+  const [queueLimit, setQueueLimit] = useState(group.max_queued_per_requester ? String(group.max_queued_per_requester) : "")
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -230,7 +232,7 @@ function GroupSettings({ group, open, onOpenChange }: { group: Group; open: bool
           onSubmit={(e) => {
             e.preventDefault()
             update.mutate(
-              { description, visibility },
+              { description, visibility, max_queued_per_requester: Number(queueLimit) || 0 },
               { onSuccess: () => (toast.success("Saved"), onOpenChange(false)), onError: (err) => toast.error(err.message) },
             )
           }}
@@ -270,6 +272,23 @@ function GroupSettings({ group, open, onOpenChange }: { group: Group; open: bool
                 </button>
               ))}
             </div>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="group-queue-limit">Queued tasks per person</Label>
+            <Input
+              id="group-queue-limit"
+              type="number"
+              min={0}
+              inputMode="numeric"
+              className="w-32"
+              placeholder="No limit"
+              value={queueLimit}
+              onChange={(e) => setQueueLimit(e.target.value)}
+            />
+            <span className="text-xs text-muted-foreground">
+              The most tasks one person can have waiting in a project at once. Runners already take turns between people; this
+              keeps one person's backlog from filling the board.
+            </span>
           </div>
           <div className="grid gap-2">
             <span className="text-sm font-medium">Where repositories live</span>

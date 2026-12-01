@@ -67,7 +67,10 @@ export const api = {
   groups: () => request<Group[]>("GET", "/v1/groups"),
   group: (handle: string) => request<Group>("GET", `/v1/groups/${enc(handle)}`),
   groupMembers: (handle: string) => request<Member[]>("GET", `/v1/groups/${enc(handle)}/members`),
-  updateGroup: (handle: string, patch: { description?: string; visibility?: "public" | "private"; display_name?: string }) =>
+  updateGroup: (
+    handle: string,
+    patch: { description?: string; visibility?: "public" | "private"; display_name?: string; max_queued_per_requester?: number },
+  ) =>
     request<Group>("PATCH", `/v1/groups/${enc(handle)}`, patch),
   joinGroup: (handle: string) => request<Group>("POST", `/v1/groups/${enc(handle)}/join`),
   leaveGroup: (handle: string) => request<void>("POST", `/v1/groups/${enc(handle)}/leave`),
