@@ -155,6 +155,31 @@ export interface TaskEvent {
 export interface TaskDetail extends Task {
   attempt_log: Attempt[]
   history: TaskEvent[]
+  comments: TaskComment[] // oldest first, change requests included
+  can: TaskAbilities
+}
+
+// A change request is the feedback that sent a task in review back to the
+// queue; the next attempt's agent gets it.
+export type CommentKind = "comment" | "change_request"
+
+export interface TaskComment {
+  id: number
+  author: string
+  author_avatar_url?: string
+  kind: CommentKind
+  body: string // markdown
+  attempt?: number // change requests: the attempt whose work they asked to change
+  created_at: string
+  edited_at?: string
+}
+
+// TaskAbilities says what the viewer may do with a task. Authors may also
+// edit (while they can comment) and delete their own comments.
+export interface TaskAbilities {
+  comment: boolean
+  review: boolean // approve or request changes while the task is in review
+  moderate: boolean // delete anyone's comment
 }
 
 export interface Runner {

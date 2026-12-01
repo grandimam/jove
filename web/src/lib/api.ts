@@ -34,7 +34,7 @@ export function isSignedOut(err: unknown): boolean {
   return err instanceof APIError && err.code === "signin_required"
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   // The session cookie rides along (same origin). The header proves the
   // request came from this app, not another site (CSRF).
   const headers: Record<string, string> = { "X-Jove-Client": "web" }
