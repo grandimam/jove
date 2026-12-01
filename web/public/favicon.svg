@@ -1,7 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <style>.p{fill:#1b1b1f}.m{fill:#5e6ad2}@media (prefers-color-scheme:dark){.p{fill:#e6e6e8}.m{fill:#7c86e8}}</style>
-  <circle class="p" cx="16" cy="16" r="8"/>
-  <circle class="m" cx="25.6" cy="8.9" r="3.3"/>
-  <circle class="p" cx="6.9" cy="23.6" r="2.7"/>
-  <circle class="p" cx="22.4" cy="26.8" r="2.1"/>
+  <path class="p" d="M4.5 17.2A10.5 10.5 0 1 1 25.5 17.2ZM4.73 19.2H25.27A10.5 10.5 0 0 1 24.23 22H5.77A10.5 10.5 0 0 1 4.73 19.2ZM22.24 24.6A10.5 10.5 0 0 1 7.76 24.6Z"/>
+  <circle class="m" cx="27" cy="6" r="3.3"/>
 </svg>
