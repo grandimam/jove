@@ -67,7 +67,7 @@ func loginCmd(g *globals) *cobra.Command {
 		Long: `Sign in to a jove server. jove shows a code; approve it in your browser,
 signed in with GitHub, and this machine gets its own token. It's kept in
 ` + "`~/.config/jove/config.json`" + ` and can be signed out with ` + "`jove logout`" + `.`,
-		Example: "  jove login --server https://jove.run",
+		Example: "  jove login --server http://localhost:7070",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()

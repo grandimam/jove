@@ -256,7 +256,7 @@ func (u *updater) install(ctx context.Context, bin []byte, version string) error
 	tmp, err := os.CreateTemp(dir, ".jove-update-*")
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("can't write to %s, where this jove is installed\n  Run `sudo jove update`, or reinstall with: curl -fsSL https://jove.run/install.sh | sh", dir)
+			return fmt.Errorf("can't write to %s, where this jove is installed\n  Run `sudo jove update`, or reinstall with: curl -fsSL https://jove.grandimam.dev/install.sh | sh", dir)
 		}
 		return fmt.Errorf("couldn't write the new jove next to %s: %w", u.exe, err)
 	}

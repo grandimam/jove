@@ -22,7 +22,7 @@ import (
 var Version = "dev"
 
 // DefaultServer is used when neither --server, JOVE_SERVER nor a saved
-// login says otherwise. Release builds set it to https://jove.run.
+// login says otherwise. Release builds set it to http://localhost:7070.
 var DefaultServer = "http://localhost:7070"
 
 // Main runs the CLI and returns the process exit code.

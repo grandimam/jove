@@ -8,9 +8,9 @@
 <h1 align="center">jove</h1>
 
 <p align="center">
-  <b>Pool your group's coding agents.</b><br>
-  You write tasks on a shared board. Your group's own coding agents (Claude Code, Codex,<br>
-  opencode) pick them up on their own machines, and the results come back as pull requests.
+  <b>Your coding agents, on your machine.</b><br>
+  A local task board for Claude Code, Codex and opencode.<br>
+  Queue work, run your agents, and review the results as pull requests.
 </p>
 
 <p align="center">
@@ -22,8 +22,8 @@
 </p>
 
 <p align="center">
-  <a href="https://jove.run"><b>jove.run</b></a> ·
-  <a href="#three-ways-to-run-it">Ways to run it</a> ·
+  <a href="https://jove.grandimam.dev"><b>jove.grandimam.dev</b></a> ·
+  <a href="#local-and-standalone">Run it locally</a> ·
   <a href="#before-you-start-what-jove-can-and-cant-see">What jove can see</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -41,48 +41,23 @@
 
 ## What jove is
 
-A group of people (friends, a team, an open-source crew) shares a project board.
-Each member runs `jove runner` on their own machine, with the coding agent and
-subscription they already pay for. jove hands each task to a runner with room
-for it, tracks it while it runs, and opens a pull request for the group to
-review. Merging the pull request marks the task done.
+Jove keeps a task board on your machine and hands work to your installed coding
+agents. Run a local server, connect a GitHub repository, and start a runner
+with the agent and subscription you already use. Results arrive as pull
+requests for you to review.
 
-**Use it when** you have more small, well-defined tasks than people to do them,
-and the people around you have agents sitting idle.
+The public website at [jove.grandimam.dev](https://jove.grandimam.dev) is an
+installation guide. It does not host your board, tasks or sign-in.
 
-**What jove isn't:**
-
-- **Not a hosted agent.** jove runs no models. Every task runs on a member's
-  machine, with that member's agent.
-- **Not account sharing.** Nobody hands their login to anyone. Your
-  subscription only works on projects you joined and chose to serve.
-- **Not push access.** Agents never push. Every change arrives as a pull request
-  that a person reviews and merges.
-
-## Three ways to run it
-
-jove is one open-source binary that holds the CLI, the runner and the server.
-**You choose where the server runs.** Runners always run on your own machines.
-
-| | **Hosted: [jove.run](https://jove.run)** | **Self-hosted** | **Local and standalone** |
-|---|---|---|---|
-| **Who runs the server** | We do | You, on your own host | You, on your laptop |
-| **Setup** | Sign in with GitHub | One command, plus a domain and HTTPS | One command |
-| **Who can join** | Anyone you invite, from anywhere | Anyone who can reach your server | Only you, on that machine |
-| **Your tasks and diffs pass through** | jove.run | Only your server | Only your machine |
-| **Good for** | Trying it in minutes, open-source groups, friends | Teams, companies, private code | Solo use, trying it out, strict environments |
-
-> [!IMPORTANT]
-> **Not sure yet? Run it locally first.** A standalone server on `localhost`
-> sends nothing to jove.run. Your tasks, diffs and tokens stay on your machine,
-> and GitHub is the only service it talks to. All the code is in this
-> repository for you to read, and you can move to self-hosted or jove.run later.
-> [Jump to the local setup](#local-and-standalone).
+Jove is one open-source binary containing the CLI, runner and server. The
+server listens on loopback by default and stores its data in SQLite. The
+existing self-hosted group workflow is still available for people running
+their own server; local use is the starting point.
 
 ## Before you start: what jove can and can't see
 
 These are the first questions people ask, so the answers are here up front.
-"The server" means jove.run, or your own server if you run one.
+"The server" means the Jove process you run locally, or on your own host.
 
 **Never leaves your machine**
 
@@ -117,17 +92,17 @@ These are the first questions people ask, so the answers are here up front.
 - A task that fails stays failed until a person retries it. It doesn't move on
   to use up the next person's quota.
 
-If any of this rules out the hosted version for you, [self-host](#self-hosted)
-or [run it locally](#local-and-standalone). Both run the same code as jove.run.
+See [the local setup](#local-and-standalone) to get started, or
+[self-hosting](#self-hosted) for a server you operate yourself.
 
 ## Quick start
 
-All three ways start with the same install: one binary for macOS and Linux
+Start with the CLI install: one binary for macOS and Linux
 (Intel and ARM). The script checks the download against the release's
 checksums. You can also build from source (see [Development](#development)).
 
 ```sh
-curl -fsSL https://jove.run/install.sh | sh
+curl -fsSL https://jove.grandimam.dev/install.sh | sh
 ```
 
 To update later, run `jove update`. It installs the latest release the same
@@ -142,29 +117,6 @@ allow it in System Settings → Privacy & Security → Open Anyway.
 The machine that runs a runner also needs a coding agent that's installed and
 signed in: `claude`, `codex` or `opencode`.
 
-### Hosted on jove.run
-
-1. Sign in at [jove.run](https://jove.run) with GitHub, create a group, connect
-   it to GitHub in its settings, and create a project with a repository.
-2. Put your machine to work:
-
-   ```sh
-   jove login --server https://jove.run                             # approve in the browser
-   jove runner start -p weekend-hackers/recipe-app --agent claude   # or codex, opencode
-   ```
-
-3. Queue tasks from the web app, or from the terminal:
-
-   ```sh
-   export JOVE_PROJECT=weekend-hackers/recipe-app
-   jove task add "Add search by ingredient" --tag backend --spec "Users type ingredients…"
-   jove task add "Fix login crash" --priority high
-   jove board
-   ```
-
-Each task comes back as a pull request. Approve and merge it, or request
-changes and the feedback goes into the next attempt.
-
 ### Self-hosted
 
 Run the server on a host your group can reach, behind HTTPS:
@@ -176,15 +128,14 @@ jove server --addr :7070 --public-url https://jove.example.com
 On first start the server prints a one-time setup code. Open the server in a
 browser, enter the code, and press **Create on GitHub**. jove registers its
 **own** GitHub App, owned by you, and people can sign in. From then on it works
-like jove.run, but pointed at your server:
+with your own server:
 
 ```sh
 jove login --server https://jove.example.com
 jove runner start -p my-team/api --agent codex
 ```
 
-Nothing goes to jove.run. All the data lives in one SQLite file and the key
-next to it.
+All the data lives in one SQLite file and the key next to it on your host.
 
 <details>
 <summary><b>Deploying to a Linux host</b></summary>
@@ -195,7 +146,7 @@ next to it.
 Caddy, which gets the HTTPS certificate, plus an idempotent setup script.
 
 ```sh
-JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy
+JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-server
 ```
 
 That runs the checks, builds for Linux, copies everything over and restarts the
@@ -210,7 +161,7 @@ Everything runs on one machine. By default the server listens only on
 `127.0.0.1`, so nothing outside your laptop can reach it.
 
 ```sh
-jove server            # serves http://localhost:7070 and prints a setup code
+jove server --public-url http://localhost:7070   # prints a setup code
 ```
 
 Open http://localhost:7070, enter the setup code and press **Create on GitHub**
@@ -361,9 +312,9 @@ downloads.
 
 The desktop app (`desktop/`, Electron) is a thin layer over the same pieces:
 its window shows the web app the server serves, and its menu-bar icon starts
-and stops runners by running the `jove` it carries, so nobody keeps a
-terminal open. `make desktop-dev` opens it with `bin/jove` (set
-`JOVE_DESKTOP_SERVER=http://localhost:7070` to use a local server), and
+and stops runners by running the `jove` it carries. Start your local server
+first; the desktop shell does not start that server for you. `make desktop-dev` opens it with `bin/jove` (set
+`JOVE_DESKTOP_SERVER=http://localhost:7070` explicitly when using older releases), and
 `make desktop` packages a DMG per Mac CPU in `dist/desktop`.
 
 <details>
@@ -392,3 +343,24 @@ docs/              design notes
 ## License
 
 [MIT](LICENSE)
+
+## Public installation site
+
+The public site is a separate static build. It never mounts the app router or
+calls the Jove API. The local app build remains `make web`.
+
+```sh
+cd web && npm run dev:site   # preview the installation page
+make site                   # from the repository root: build dist/site
+JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-site
+```
+
+`deploy/Caddyfile.site` serves static files at `jove.grandimam.dev`. Deployment
+switches the release symlink and reloads Caddy, with rollback if the HTTPS
+check fails. It does not modify the application database or credentials.
+`make deploy` and `make deploy-site` publish the installation page. Use
+`make deploy-server` only for an application server you operate yourself.
+
+The uptime workflow checks the landing page, installer and certificate.
+Use `UPTIME_MODE=server UPTIME_URL=https://your-server.example make uptime`
+for the application's API, authentication and backup checks.

@@ -44,7 +44,7 @@ desktop: web desktop-deps
 		dir=$$(test $$arch = amd64 && echo x64 || echo $$arch); \
 		echo "building jove for darwin/$$arch"; \
 		GOOS=darwin GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
-			-ldflags "-s -w $(LDFLAGS) -X jove.run/jove/internal/cli.DefaultServer=https://jove.run" \
+			-ldflags "-s -w $(LDFLAGS) -X jove.run/jove/internal/cli.DefaultServer=http://localhost:7070" \
 			-o desktop/resources/bin/$$dir/jove ./cmd/jove || exit 1; \
 	done
 	cd desktop && npx electron-builder --mac --arm64 --x64 --publish never -c.extraMetadata.version=$(patsubst v%,%,$(VERSION))
@@ -54,14 +54,14 @@ clean:
 
 # Release archives for the one-line installer (web/public/install.sh):
 #   make release VERSION=v0.1.0 && gh release create v0.1.0 dist/release/*
-# Release builds talk to https://jove.run unless told otherwise.
+# Release builds talk to http://localhost:7070 unless told otherwise.
 RELEASE_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 release: check web
 	rm -rf dist/release && mkdir -p dist/release
 	@for t in $(RELEASE_TARGETS); do \
 		os=$${t%/*}; arch=$${t#*/}; echo "building $$os/$$arch"; \
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
-			-ldflags "-s -w $(LDFLAGS) -X jove.run/jove/internal/cli.DefaultServer=https://jove.run" \
+			-ldflags "-s -w $(LDFLAGS) -X jove.run/jove/internal/cli.DefaultServer=http://localhost:7070" \
 			-o dist/release/jove ./cmd/jove || exit 1; \
 		tar -czf dist/release/jove_$${os}_$${arch}.tar.gz -C dist/release jove; \
 		rm dist/release/jove; \
@@ -69,9 +69,20 @@ release: check web
 	cd dist/release && shasum -a 256 *.tar.gz > checksums.txt && cat checksums.txt
 
 # JOVE_DEPLOY_HOST=ec2-user@host JOVE_DEPLOY_KEY=path/to/key.pem make deploy
-.PHONY: deploy
-deploy: check
+.PHONY: deploy deploy-server
+deploy: deploy-site
+
+# Explicit opt-in for people operating their own application server.
+deploy-server: check
 	./deploy/deploy.sh
+
+# The public installation page is separate from the local application.
+.PHONY: site deploy-site
+site: web-deps
+	cd web && npm run build:site
+
+deploy-site:
+	./deploy/deploy-site.sh
 
 # Backups (docs/operations.md), with the same JOVE_DEPLOY_HOST and
 # JOVE_DEPLOY_KEY as deploy:
@@ -84,7 +95,7 @@ backup-setup:
 backup-pull:
 	./deploy/backups.sh pull
 
-# Checks jove.run the way the uptime workflow does, without touching issues
+# Checks the public installation site the way the uptime workflow does, without touching issues
 # (docs/operations.md).
 .PHONY: uptime
 uptime:

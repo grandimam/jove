@@ -13,7 +13,7 @@ import { RunnerManager } from "./runners"
 import { loginShellEnv } from "./shellenv"
 import { IPC, type LocalRunner, type StartOptions } from "./types"
 
-const DEFAULT_SERVER = "https://jove.run"
+const DEFAULT_SERVER = "http://localhost:7070"
 const APP_ICON = path.join(__dirname, "..", "assets", "icon.png")
 const DRAG_STRIP = `html::before{content:"";position:fixed;top:0;left:0;right:0;height:28px;-webkit-app-region:drag;z-index:2147483647}`
 

@@ -53,7 +53,7 @@ export function AddRunnerDialog({
         ) : (
           <ol className="grid gap-4">
             <Step n={1} title="Install jove">
-              <CopyCommand wrap command="curl -fsSL https://jove.run/install.sh | sh" />
+              <CopyCommand wrap command="curl -fsSL https://jove.grandimam.dev/install.sh | sh" />
             </Step>
             <Step n={2} title="Sign in from this machine">
               <CopyCommand wrap command={`jove login --server ${location.origin}`} />

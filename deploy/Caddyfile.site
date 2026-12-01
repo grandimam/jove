@@ -1,0 +1,17 @@
+# The public product site serves only files; the board runs locally.
+jove.grandimam.dev {
+	root * /var/www/jove-site/current
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+	}
+	file_server
+}
+
+# Keep the existing server reachable while its retirement is being decided.
+jove.run {
+	encode gzip
+	reverse_proxy 127.0.0.1:7070
+}

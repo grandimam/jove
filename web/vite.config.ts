@@ -5,14 +5,16 @@ import { defineConfig } from "vite"
 
 // `npm run dev` serves the UI on :5173 and proxies the API to a local
 // `jove server`. `npm run build` writes into the Go package that embeds it.
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  root: mode === "site" ? path.resolve(import.meta.dirname, "site") : import.meta.dirname,
+  publicDir: path.resolve(import.meta.dirname, "public"),
   plugins: [react(), tailwindcss()],
-  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
+  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src"), "/src": path.resolve(import.meta.dirname, "src") } },
   server: {
     proxy: { "/v1": process.env.JOVE_SERVER ?? "http://127.0.0.1:7070" },
   },
   build: {
-    outDir: "../internal/web/dist/app",
+    outDir: mode === "site" ? path.resolve(import.meta.dirname, "../dist/site") : "../internal/web/dist/app",
     emptyOutDir: true,
     // React, Radix and TanStack together are ~600 kB before gzip (~185 kB
     // after). Markdown is already split out; this isn't worth more chunks yet.
@@ -21,4 +23,4 @@ export default defineConfig({
     // fonts from 'self' (internal/web/web.go), so fonts stay files.
     assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
   },
-})
+}))
