@@ -15,7 +15,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"jove.run/jove/internal/api"
 	"jove.run/jove/internal/client"
@@ -27,7 +29,7 @@ import (
 
 // fakeGitHub plays github.com for sign-in and the manifest flow. Codes look
 // like "good-<user id>".
-func fakeGitHub(t *testing.T) *httptest.Server {
+func fakeGitHub(t *testing.T) (*httptest.Server, *fakeGH) {
 	users := map[string]github.User{
 		"1": {ID: 1, Login: "Aisha-K", Name: "Aisha K", AvatarURL: "https://avatars.githubusercontent.com/u/1"},
 		"2": {ID: 2, Login: "aisha-k", Name: "Another Aisha"}, // lowercases to a taken handle
@@ -65,10 +67,10 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 			"owner": map[string]string{"login": "aisha-k"},
 		})
 	})
-	fakeRepos(t, mux)
+	fake := fakeRepos(t, mux)
 	gh := httptest.NewServer(mux)
 	t.Cleanup(gh.Close)
-	return gh
+	return gh, fake
 }
 
 type authEnv struct {
@@ -77,9 +79,13 @@ type authEnv struct {
 	store *store.Store
 	code  string // the setup code Init printed
 	web   *http.Client
+	gh    *fakeGH
+	cfg   server.Config
+	srv   atomic.Pointer[server.Server] // the server answering requests
 }
 
-// newAuthEnv starts a server with GitHub sign-in (no dev user) against the fake.
+// newAuthEnv starts a server with GitHub sign-in (no dev user) against the
+// fake. Its background work (see run) isn't started.
 func newAuthEnv(t *testing.T, opts ...func(*server.Config)) *authEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -89,25 +95,53 @@ func newAuthEnv(t *testing.T, opts ...func(*server.Config)) *authEnv {
 	}
 	t.Cleanup(func() { st.Close() })
 	box, _ := secrets.New(bytes.Repeat([]byte{7}, 32))
-	gh := fakeGitHub(t)
+	gh, fake := fakeGitHub(t)
 
-	var handler http.Handler
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
+	e := &authEnv{t: t, store: st, web: browser(), gh: fake}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.srv.Load().ServeHTTP(w, r) }))
 	t.Cleanup(ts.Close)
-	cfg := server.Config{
+	e.url = ts.URL
+	e.cfg = server.Config{
 		Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), PublicURL: ts.URL, Secrets: box,
 		GitHub: &github.Client{WebBase: gh.URL, APIBase: gh.URL, HTTP: http.DefaultClient},
 	}
 	for _, o := range opts {
-		o(&cfg)
+		o(&e.cfg)
 	}
-	srv := server.New(cfg)
-	code, err := srv.Init(ctx)
-	if err != nil {
+	srv := server.New(e.cfg)
+	if e.code, err = srv.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	handler = srv
-	return &authEnv{t: t, url: ts.URL, store: st, code: code, web: browser()}
+	e.srv.Store(srv)
+	return e
+}
+
+// run starts the serving server's background work (lease sweeper and pull
+// request publisher), with publishBackoff between tries at opening a pull
+// request. The returned func stops it and waits; so does the test's end.
+func (e *authEnv) run(publishBackoff time.Duration) (stop func()) {
+	srv := e.srv.Load()
+	server.SetPublishBackoff(srv, publishBackoff)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.Run(ctx)
+	}()
+	stop = func() { cancel(); <-done }
+	e.t.Cleanup(stop)
+	return stop
+}
+
+// restart replaces the server with a new one on the same database, as if
+// the process had restarted. Its background work isn't started.
+func (e *authEnv) restart() {
+	e.t.Helper()
+	srv := server.New(e.cfg)
+	if _, err := srv.Init(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+	e.srv.Store(srv)
 }
 
 // browser is an HTTP client that keeps cookies and doesn't follow redirects.

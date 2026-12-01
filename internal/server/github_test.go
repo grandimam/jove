@@ -11,14 +11,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"jove.run/jove/internal/api"
-	"jove.run/jove/internal/github"
 )
 
 // fakeAppKey is the private key the fake GitHub hands out for the App, so
@@ -30,138 +26,6 @@ var fakeAppKey = func() string {
 	}
 	return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
 }()
-
-// fakeRepos plays GitHub's installations and repositories:
-//   - 100: aisha-k's personal account, "selected" repositories (aisha-k/notes)
-//   - 200: the weekend-org organization, "all" repositories (weekend-org/recipe-app)
-//
-// GitHub user 1 (Aisha-K) can manage both; nobody else manages any.
-func fakeRepos(t *testing.T, mux *http.ServeMux) {
-	var mu sync.Mutex
-	type inst struct {
-		github.Installation
-		repos map[string]github.Repo
-	}
-	nextID := int64(1000)
-	newRepo := func(full string, private bool) github.Repo {
-		nextID++
-		return github.Repo{ID: nextID, FullName: full, Private: private, HTMLURL: "https://github.com/" + full, DefaultBranch: "main"}
-	}
-	insts := map[int64]*inst{}
-	add := func(id int64, login, typ, selection string, repos ...string) {
-		in := &inst{repos: map[string]github.Repo{}}
-		in.ID, in.Account.Login, in.Account.ID, in.Account.Type, in.RepositorySelection = id, login, id*10, typ, selection
-		for _, r := range repos {
-			in.repos[strings.ToLower(r)] = newRepo(r, false)
-		}
-		insts[id] = in
-	}
-	add(100, "aisha-k", "User", "selected", "aisha-k/notes")
-	add(200, "weekend-org", "Organization", "all", "weekend-org/recipe-app")
-	existing := map[string]bool{"aisha-k/notes": true, "weekend-org/recipe-app": true}
-
-	bearer := func(r *http.Request, prefix string) (string, bool) {
-		return strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "+prefix)
-	}
-	instFor := func(r *http.Request) *inst {
-		id, ok := bearer(r, "ghs_")
-		if !ok {
-			return nil
-		}
-		n, _ := strconv.ParseInt(id, 10, 64)
-		return insts[n]
-	}
-	fail := func(w http.ResponseWriter, status int, msg string) {
-		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(map[string]string{"message": msg})
-	}
-	create := func(w http.ResponseWriter, account string, req github.NewRepo) {
-		full := account + "/" + req.Name
-		if existing[strings.ToLower(full)] {
-			fail(w, http.StatusUnprocessableEntity, "name already exists on this account")
-			return
-		}
-		existing[strings.ToLower(full)] = true
-		rp := newRepo(full, req.Private)
-		for _, in := range insts { // "all repositories" installations see new repos
-			if strings.EqualFold(in.Account.Login, account) && in.RepositorySelection == "all" {
-				in.repos[strings.ToLower(full)] = rp
-			}
-		}
-		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(rp)
-	}
-
-	mux.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, r *http.Request) {
-		jwt, _ := bearer(r, "")
-		if strings.Count(jwt, ".") != 2 {
-			fail(w, http.StatusUnauthorized, "A JSON web token could not be decoded")
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"token": "ghs_" + r.PathValue("id"), "expires_at": time.Now().Add(time.Hour)})
-	})
-	mux.HandleFunc("GET /user/installations", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		list := []github.Installation{}
-		if id, _ := bearer(r, "ghu_"); id == "1" {
-			list = append(list, insts[100].Installation, insts[200].Installation)
-		}
-		json.NewEncoder(w).Encode(map[string]any{"total_count": len(list), "installations": list})
-	})
-	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		in := instFor(r)
-		if in == nil {
-			fail(w, http.StatusUnauthorized, "Bad credentials")
-			return
-		}
-		repos := []github.Repo{}
-		for _, rp := range in.repos {
-			repos = append(repos, rp)
-		}
-		json.NewEncoder(w).Encode(map[string]any{"total_count": len(repos), "repositories": repos})
-	})
-	mux.HandleFunc("GET /repos/{owner}/{name}", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		in := instFor(r)
-		if in == nil {
-			fail(w, http.StatusNotFound, "Not Found")
-			return
-		}
-		rp, ok := in.repos[strings.ToLower(r.PathValue("owner")+"/"+r.PathValue("name"))]
-		if !ok {
-			fail(w, http.StatusNotFound, "Not Found")
-			return
-		}
-		json.NewEncoder(w).Encode(rp)
-	})
-	mux.HandleFunc("POST /orgs/{org}/repos", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		in := instFor(r)
-		if in == nil || !strings.EqualFold(in.Account.Login, r.PathValue("org")) {
-			fail(w, http.StatusForbidden, "Resource not accessible by integration")
-			return
-		}
-		var req github.NewRepo
-		json.NewDecoder(r.Body).Decode(&req)
-		create(w, in.Account.Login, req)
-	})
-	mux.HandleFunc("POST /user/repos", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		if id, _ := bearer(r, "ghu_"); id != "1" {
-			fail(w, http.StatusForbidden, "Resource not accessible by integration")
-			return
-		}
-		var req github.NewRepo
-		json.NewDecoder(r.Body).Decode(&req)
-		create(w, "aisha-k", req)
-	})
-}
 
 func decodeAs[T any](t *testing.T, body string) T {
 	t.Helper()
