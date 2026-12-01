@@ -697,7 +697,18 @@ type CreateTaskRequest struct {
 type Health struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
+	// Backups says whether the daily backups beside the server's database
+	// are keeping up: BackupsOK, BackupsStale or BackupsMissing. Left out
+	// when the server keeps none there (docs/operations.md).
+	Backups string `json:"backups,omitempty"`
 }
+
+// What Health.Backups can say.
+const (
+	BackupsOK      = "ok"      // the newest backup is under a day and a bit old
+	BackupsStale   = "stale"   // the newest backup is older than that
+	BackupsMissing = "missing" // there are no finished backups
+)
 
 // ClientHeader must accompany state-changing requests made with a session
 // cookie. Browsers can't add it to cross-site requests, so it stops CSRF.

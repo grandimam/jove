@@ -59,6 +59,7 @@ type Server struct {
 	gh      *github.Client
 	handler http.Handler
 	hub     hub
+	backups *backupCheck
 
 	appMu    sync.RWMutex
 	app      *github.App // nil until GitHub is connected
@@ -100,6 +101,7 @@ func New(cfg Config) *Server {
 		setupSessions: map[string]time.Time{}, setupStates: map[string]time.Time{},
 		publishWake: make(chan struct{}, 1), publishBackoff: 2 * time.Second, inline: defaultInline,
 		stopping: make(chan struct{}),
+		backups:  newBackupCheck(cfg.Store.Path(), cfg.Log),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
@@ -221,7 +223,7 @@ func (s *Server) Run(ctx context.Context) {
 func (s *Server) Stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	s.reply(w, http.StatusOK, api.Health{Status: "ok", Version: s.cfg.Version})
+	s.reply(w, http.StatusOK, api.Health{Status: "ok", Version: s.cfg.Version, Backups: s.backups.Status(time.Now())})
 }
 
 func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
