@@ -1,15 +1,21 @@
 // Package runner is the loop that runs on a member's machine: wait for a task,
-// run it with the local agent, keep the lease alive, report the result.
+// clone its repository, run the local agent there, keep the lease alive, and
+// report what the agent changed.
 package runner
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +30,14 @@ type Config struct {
 	Out      io.Writer     // human-readable progress
 	Wait     time.Duration // how long each poll may be held open (default 30s)
 	MaxTasks int           // stop after this many tasks; 0 means no limit
+	// WorkRoot is where each attempt's clone goes (default
+	// DefaultWorkRoot()). A clone is removed when its attempt ends.
+	WorkRoot string
+	// KeepWorkdir leaves each clone in place after its attempt, for
+	// debugging.
+	KeepWorkdir bool
+
+	limits limits // what a result may carry; the api limits unless a test says otherwise
 }
 
 // ErrReplaced means the server no longer accepts this runner's token,
@@ -33,6 +47,14 @@ var ErrReplaced = errors.New("the server rejected this runner's token; another r
 var (
 	errCanceled  = errors.New("the task was canceled")
 	errLeaseLost = errors.New("lost the lease")
+	errNoRepo    = errors.New("this project has no repository connected; an owner can connect one in the project's settings")
+)
+
+// How long a report may take, per try. A result can carry up to
+// api.MaxCompleteBytes of changes, so it gets much longer than the rest.
+const (
+	reportTimeout   = 10 * time.Second
+	completeTimeout = 5 * time.Minute
 )
 
 // Run works on tasks until ctx is done. When ctx ends mid-task, the task is
@@ -40,6 +62,12 @@ var (
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Wait <= 0 {
 		cfg.Wait = 30 * time.Second
+	}
+	if cfg.WorkRoot == "" {
+		cfg.WorkRoot = DefaultWorkRoot()
+	}
+	if cfg.limits == (limits{}) {
+		cfg.limits = defaultLimits
 	}
 	r := &runner{Config: cfg}
 	backoff := time.Second
@@ -92,18 +120,22 @@ func (r *runner) work(ctx context.Context, c api.Claim) {
 	r.say("→ claimed %s  %s  (attempt %d)", ref, c.Task.Title, c.Attempt)
 	start := time.Now()
 
+	// Heartbeats start before anything else, so a slow clone doesn't cost
+	// the lease, and go on until the result is in, however long a large
+	// upload takes.
 	taskCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
 	beats := make(chan struct{})
 	go func() {
 		defer close(beats)
 		r.heartbeat(taskCtx, cancel, c)
 	}()
+	defer func() {
+		cancel(nil)
+		<-beats
+	}()
 
-	res, err := r.Agent.Run(taskCtx, c.Task, &prefixWriter{say: r.say, prefix: "  " + r.Agent.Name() + ": "})
-	cause := context.Cause(taskCtx) // read before cancel(nil) overwrites "not canceled"
-	cancel(nil)
-	<-beats
+	req, err := r.attempt(taskCtx, c)
+	cause := context.Cause(taskCtx)
 
 	took := time.Since(start).Round(100 * time.Millisecond)
 	switch {
@@ -112,26 +144,113 @@ func (r *runner) work(ctx context.Context, c api.Claim) {
 	case errors.Is(cause, errLeaseLost):
 		r.say("✗ lost the lease on %s; it's back in the queue for another runner", ref)
 	case ctx.Err() != nil && err != nil: // shutting down mid-task
-		r.report(ref, "release", func(ctx context.Context) error {
+		r.report(ref, "release", reportTimeout, func(ctx context.Context) error {
 			_, err := r.Client.ReleaseAttempt(ctx, c.AttemptID, api.ReleaseRequest{Reason: "runner shutting down"})
 			return err
 		})
 		r.say("↩ handed %s back to the queue", ref)
 	case err != nil:
-		if r.report(ref, "failure", func(ctx context.Context) error {
+		if r.report(ref, "failure", reportTimeout, func(ctx context.Context) error {
 			_, err := r.Client.FailAttempt(ctx, c.AttemptID, api.FailRequest{Error: err.Error()})
 			return err
 		}) {
 			r.say("✗ failed %s after %s: %v", ref, took, err)
 		}
 	default:
-		if r.report(ref, "result", func(ctx context.Context) error {
-			_, err := r.Client.CompleteAttempt(ctx, c.AttemptID, api.CompleteRequest{Summary: res.Summary, PRURL: res.PRURL})
+		if r.report(ref, "result", completeTimeout, func(ctx context.Context) error {
+			_, err := r.Client.CompleteAttempt(ctx, c.AttemptID, req)
 			return err
 		}) {
 			r.say("✓ done %s in %s", ref, took)
 		}
 	}
+}
+
+// attempt does the work for a claim: clone the project's repository if it
+// has one, run the agent there, and collect what the agent changed.
+func (r *runner) attempt(ctx context.Context, c api.Claim) (api.CompleteRequest, error) {
+	if c.Repo == nil && r.Agent.NeedsRepo() {
+		return api.CompleteRequest{}, errNoRepo
+	}
+	job := agents.Job{Task: c.Task, Prompt: prompt(c.Task, c.Repo)}
+	var ws *workspace
+	if c.Repo != nil {
+		branch := c.Repo.DefaultBranch
+		if branch == "" {
+			branch = "default branch"
+		}
+		r.say("  cloning %s (%s)", c.Repo.FullName, branch)
+		var err error
+		if ws, err = clone(ctx, r.WorkRoot, workdirName(c), *c.Repo); err != nil {
+			return api.CompleteRequest{}, err
+		}
+		defer r.cleanup(ws)
+		r.say("  cloned %s at %.12s into %s", c.Repo.FullName, ws.baseSHA, ws.dir)
+		job.Dir, job.Repo = ws.dir, c.Repo.FullName
+	}
+
+	log := &prefixWriter{say: r.say, prefix: "  " + r.Agent.Name() + ": "}
+	res, err := r.Agent.Run(ctx, job, log)
+	log.flush()
+	if err != nil {
+		return api.CompleteRequest{}, err
+	}
+	req := api.CompleteRequest{Summary: res.Summary}
+	if ws == nil {
+		return req, nil
+	}
+
+	got, err := ws.collect(ctx, r.limits)
+	if err != nil {
+		return api.CompleteRequest{}, err
+	}
+	if got.fixed {
+		r.say("  the agent had changed the clone's git config; put it back before reading its changes")
+	}
+	if len(got.left) > 0 {
+		left := strings.Join(got.left, ", ")
+		r.say("  left out what jove can't send yet: %s", left)
+		req.Summary = strings.TrimSpace(req.Summary + "\n\njove left out changes it can't send yet: " + left + ".")
+	}
+	req.Changes = got.changes
+	b, err := json.Marshal(req)
+	if err != nil {
+		return api.CompleteRequest{}, fmt.Errorf("couldn't encode the result: %w", err)
+	}
+	if len(b) > r.limits.total {
+		return api.CompleteRequest{}, fmt.Errorf("the changes come to %s with their diff, and jove can send at most %s at once. Split the task into smaller ones", size(len(b)), size(r.limits.total))
+	}
+	if n := len(got.changes.Files); n == 0 {
+		r.say("  the agent didn't change any files")
+	} else {
+		r.say("  collected changes to %d file(s)", n)
+	}
+	return req, nil
+}
+
+// cleanup removes an attempt's clone, unless asked to keep it.
+func (r *runner) cleanup(ws *workspace) {
+	if r.KeepWorkdir {
+		r.say("  kept the clone at %s", ws.dir)
+		return
+	}
+	if err := removeAll(ws.dir); err != nil {
+		r.say("  couldn't remove the clone at %s: %v", ws.dir, err)
+	}
+}
+
+// removeAll removes dir even if the agent made parts of it read-only.
+func removeAll(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
 }
 
 // heartbeat keeps the lease alive until ctx is done. It cancels the task if
@@ -168,12 +287,12 @@ func (r *runner) heartbeat(ctx context.Context, cancel context.CancelCauseFunc, 
 	}
 }
 
-// report sends a result, retrying briefly if the server is unreachable.
-// It returns whether the server accepted it.
-func (r *runner) report(ref, what string, send func(context.Context) error) bool {
+// report sends a result, giving each try up to timeout and retrying briefly
+// if the server is unreachable. It returns whether the server accepted it.
+func (r *runner) report(ref, what string, timeout time.Duration, send func(context.Context) error) bool {
 	var err error
 	for i := 0; i < 5; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		err = send(ctx)
 		cancel()
 		var unreachable *client.UnreachableError
@@ -215,14 +334,18 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// prefixWriter turns an agent's output into indented progress lines.
+// prefixWriter turns an agent's output into indented progress lines. It's
+// safe to write to from more than one goroutine.
 type prefixWriter struct {
 	say    func(format string, args ...any)
 	prefix string
+	mu     sync.Mutex
 	buf    []byte
 }
 
 func (w *prefixWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.buf = append(w.buf, p...)
 	for {
 		i := bytes.IndexByte(w.buf, '\n')
@@ -231,5 +354,15 @@ func (w *prefixWriter) Write(p []byte) (int, error) {
 		}
 		w.say("%s%s", w.prefix, w.buf[:i])
 		w.buf = w.buf[i+1:]
+	}
+}
+
+// flush writes out a last line that didn't end in a newline.
+func (w *prefixWriter) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.buf) > 0 {
+		w.say("%s%s", w.prefix, w.buf)
+		w.buf = nil
 	}
 }
