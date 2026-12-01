@@ -1,5 +1,6 @@
 // Package github is the small slice of GitHub's API jove uses: the App
-// manifest flow, user sign-in (OAuth for GitHub Apps), and webhooks.
+// manifest flow, user sign-in (OAuth for GitHub Apps), webhooks,
+// installation tokens, and building commits and pull requests.
 package github
 
 import (
@@ -224,9 +225,40 @@ func VerifyWebhook(secret string, body []byte, signature string) bool {
 type Error struct {
 	Status  int
 	Message string
+	// Details are the messages GitHub lists under "errors", which often say
+	// more than Message (a 422's Message is usually just "Validation Failed").
+	Details []string
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("github: %d %s", e.Status, e.Message) }
+func (e *Error) Error() string {
+	if len(e.Details) == 0 {
+		return fmt.Sprintf("github: %d %s", e.Status, e.Message)
+	}
+	return fmt.Sprintf("github: %d %s (%s)", e.Status, e.Message, strings.Join(e.Details, "; "))
+}
+
+// Explain is the most useful thing GitHub said: the details if there are
+// any, otherwise the message.
+func (e *Error) Explain() string {
+	if len(e.Details) > 0 {
+		return strings.Join(e.Details, "; ")
+	}
+	return e.Message
+}
+
+// HasStatus reports whether err is a GitHub API error with one of statuses.
+func HasStatus(err error, statuses ...int) bool {
+	var e *Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	for _, s := range statuses {
+		if e.Status == s {
+			return true
+		}
+	}
+	return false
+}
 
 func (c *Client) api(ctx context.Context, method, path, token string, in, out any) error {
 	var body io.Reader
@@ -256,10 +288,25 @@ func (c *Client) api(ctx context.Context, method, path, token string, in, out an
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		var e struct {
-			Message string `json:"message"`
+			Message string            `json:"message"`
+			Errors  []json.RawMessage `json:"errors"`
 		}
 		json.NewDecoder(resp.Body).Decode(&e)
-		return &Error{Status: resp.StatusCode, Message: e.Message}
+		out := &Error{Status: resp.StatusCode, Message: e.Message}
+		for _, raw := range e.Errors {
+			// Each entry is an object with a message, or sometimes a bare string.
+			var d struct {
+				Message string `json:"message"`
+			}
+			var s string
+			switch {
+			case json.Unmarshal(raw, &d) == nil && d.Message != "":
+				out.Details = append(out.Details, d.Message)
+			case json.Unmarshal(raw, &s) == nil && s != "":
+				out.Details = append(out.Details, s)
+			}
+		}
+		return out
 	}
 	if out == nil {
 		return nil
@@ -325,13 +372,36 @@ func (c *Client) Installation(ctx context.Context, appJWT string, id int64) (Ins
 }
 
 // InstallationToken mints a one-hour token for an installation, as the App.
+// It can do everything the App may do on every repository the installation
+// reaches.
 func (c *Client) InstallationToken(ctx context.Context, appJWT string, id int64) (string, time.Time, error) {
-	var resp struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
+	var resp AccessToken
 	err := c.api(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), appJWT, nil, &resp)
 	return resp.Token, resp.ExpiresAt, err
+}
+
+// TokenScope narrows an installation token to some repositories and
+// permissions.
+type TokenScope struct {
+	RepositoryIDs []int64           `json:"repository_ids,omitempty"`
+	Permissions   map[string]string `json:"permissions,omitempty"`
+}
+
+// AccessToken is an installation token and what it can reach.
+type AccessToken struct {
+	Token        string            `json:"token"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+	Permissions  map[string]string `json:"permissions"`
+	Repositories []Repo            `json:"repositories"` // only listed for a scoped token
+}
+
+// ScopedToken mints a one-hour installation token, as the App, that can do
+// only what scope allows. GitHub refuses (422) repositories the
+// installation can't reach.
+func (c *Client) ScopedToken(ctx context.Context, appJWT string, installationID int64, scope TokenScope) (AccessToken, error) {
+	var resp AccessToken
+	err := c.api(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installationID), appJWT, scope, &resp)
+	return resp, err
 }
 
 // UserInstallations lists the App's installations the person can manage,
@@ -398,4 +468,130 @@ func (c *Client) CreateOrgRepo(ctx context.Context, token, org string, r NewRepo
 func (c *Client) CreateUserRepo(ctx context.Context, userToken string, r NewRepo) (Repo, error) {
 	var out Repo
 	return out, c.api(ctx, http.MethodPost, "/user/repos", userToken, r, &out)
+}
+
+// The calls below build a commit without a clone, through GitHub's git data
+// API, and open a pull request with it. They take an installation token with
+// contents: write (and pull_requests: write for pulls), and a repository as
+// owner/name.
+
+// CreateBlob stores a file's content in the repository and returns its SHA.
+func (c *Client) CreateBlob(ctx context.Context, token, repo string, content []byte) (string, error) {
+	var resp struct {
+		SHA string `json:"sha"`
+	}
+	in := map[string]string{"content": base64.StdEncoding.EncodeToString(content), "encoding": "base64"}
+	return resp.SHA, c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/blobs", token, in, &resp)
+}
+
+// Commit is a git commit object.
+type Commit struct {
+	SHA  string `json:"sha"`
+	Tree struct {
+		SHA string `json:"sha"`
+	} `json:"tree"`
+	Message string `json:"message"`
+}
+
+// GetCommit fetches a commit object by its full SHA.
+func (c *Client) GetCommit(ctx context.Context, token, repo, sha string) (Commit, error) {
+	var out Commit
+	return out, c.api(ctx, http.MethodGet, "/repos/"+repo+"/git/commits/"+url.PathEscape(sha), token, nil, &out)
+}
+
+// TreeEntry is one path in a new tree. A nil SHA deletes the path from the
+// base tree; GitHub wants the "sha" key present and null for that, so it
+// isn't omitted.
+type TreeEntry struct {
+	Path string  `json:"path"`
+	Mode string  `json:"mode"` // 100644 or 100755
+	Type string  `json:"type"` // blob
+	SHA  *string `json:"sha"`
+}
+
+// CreateTree makes a tree from baseTree with entries applied, and returns
+// its SHA.
+func (c *Client) CreateTree(ctx context.Context, token, repo, baseTree string, entries []TreeEntry) (string, error) {
+	var resp struct {
+		SHA string `json:"sha"`
+	}
+	in := struct {
+		BaseTree string      `json:"base_tree"`
+		Tree     []TreeEntry `json:"tree"`
+	}{baseTree, entries}
+	return resp.SHA, c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/trees", token, in, &resp)
+}
+
+// CreateCommit makes a commit of tree on top of parents and returns its SHA.
+// GitHub records the App as its author.
+func (c *Client) CreateCommit(ctx context.Context, token, repo, message, tree string, parents []string) (string, error) {
+	var resp struct {
+		SHA string `json:"sha"`
+	}
+	in := struct {
+		Message string   `json:"message"`
+		Tree    string   `json:"tree"`
+		Parents []string `json:"parents"`
+	}{message, tree, parents}
+	return resp.SHA, c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/commits", token, in, &resp)
+}
+
+// GetBranch returns the SHA a branch points at.
+func (c *Client) GetBranch(ctx context.Context, token, repo, branch string) (string, error) {
+	var resp struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	return resp.Object.SHA, c.api(ctx, http.MethodGet, "/repos/"+repo+"/git/ref/heads/"+branch, token, nil, &resp)
+}
+
+// CreateBranch points a new branch at sha. GitHub refuses (422) if the
+// branch exists.
+func (c *Client) CreateBranch(ctx context.Context, token, repo, branch, sha string) error {
+	in := map[string]string{"ref": "refs/heads/" + branch, "sha": sha}
+	return c.api(ctx, http.MethodPost, "/repos/"+repo+"/git/refs", token, in, nil)
+}
+
+// MoveBranch points an existing branch at sha, even if that isn't a
+// fast-forward.
+func (c *Client) MoveBranch(ctx context.Context, token, repo, branch, sha string) error {
+	in := map[string]any{"sha": sha, "force": true}
+	return c.api(ctx, http.MethodPatch, "/repos/"+repo+"/git/refs/heads/"+branch, token, in, nil)
+}
+
+// PullRequest is a pull request as jove uses it.
+type PullRequest struct {
+	Number  int    `json:"number"`
+	HTMLURL string `json:"html_url"`
+	State   string `json:"state"` // open or closed
+}
+
+// NewPullRequest is a pull request to open.
+type NewPullRequest struct {
+	Title string `json:"title"`
+	Head  string `json:"head"` // a branch in the same repository
+	Base  string `json:"base"`
+	Body  string `json:"body"`
+}
+
+// CreatePull opens a pull request. GitHub refuses (422) if one is already
+// open from the same branch.
+func (c *Client) CreatePull(ctx context.Context, token, repo string, pr NewPullRequest) (PullRequest, error) {
+	var out PullRequest
+	return out, c.api(ctx, http.MethodPost, "/repos/"+repo+"/pulls", token, pr, &out)
+}
+
+// OpenPull finds the open pull request from branch, if there is one.
+func (c *Client) OpenPull(ctx context.Context, token, repo, branch string) (*PullRequest, error) {
+	owner, _, _ := strings.Cut(repo, "/")
+	q := url.Values{"head": {owner + ":" + branch}, "state": {"open"}}
+	var list []PullRequest
+	if err := c.api(ctx, http.MethodGet, "/repos/"+repo+"/pulls?"+q.Encode(), token, nil, &list); err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, nil
+	}
+	return &list[0], nil
 }

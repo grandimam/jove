@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -9,6 +10,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -40,5 +44,27 @@ func TestAppJWT(t *testing.T) {
 	}
 	if _, err := AppJWT(App{PEM: "not a key"}, now); err == nil {
 		t.Fatal("bad key accepted")
+	}
+}
+
+func TestErrorDetails(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		w.Write([]byte(`{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for o:b."},"plain"]}`))
+	}))
+	defer ts.Close()
+	c := &Client{APIBase: ts.URL, HTTP: ts.Client()}
+	_, err := c.CreatePull(context.Background(), "t", "o/r", NewPullRequest{})
+	var e *Error
+	if !errors.As(err, &e) || e.Status != 422 || e.Explain() != "A pull request already exists for o:b.; plain" || !HasStatus(err, 404, 422) || HasStatus(err, 404) {
+		t.Fatalf("err = %#v", err)
+	}
+}
+
+func TestTreeEntryDeletesWithNullSHA(t *testing.T) {
+	sha := "abc"
+	b, _ := json.Marshal([]TreeEntry{{Path: "a", Mode: "100644", Type: "blob", SHA: &sha}, {Path: "b", Mode: "100644", Type: "blob"}})
+	if string(b) != `[{"path":"a","mode":"100644","type":"blob","sha":"abc"},{"path":"b","mode":"100644","type":"blob","sha":null}]` {
+		t.Fatalf("entries = %s", b)
 	}
 }
