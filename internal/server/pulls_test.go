@@ -283,58 +283,27 @@ func TestTaskToPullRequest(t *testing.T) {
 	}
 }
 
-// TestLargeChangeTakesFewRequests opens a pull request for 300 source files
-// and then some: text goes inline in create-tree requests, chained when it's
-// more than one request carries, and only binary or big files take a blob
-// request each. One blob per file would have been 313 requests, well past
-// GitHub's limit of about 80 content-creating requests a minute.
-func TestLargeChangeTakesFewRequests(t *testing.T) {
-	ctx := context.Background()
-	e := newPREnv(t)
-	e.run(10 * time.Millisecond)
-	e.addTask("Big change")
+// publishFiles completes the next task's attempt with want (path → content)
+// added and old.txt deleted, waits for task number's pull request to open,
+// and checks every file was committed as sent and each create-tree request
+// kept to inlineTree. It returns how many requests each GitHub endpoint had
+// meanwhile.
+func (e *prEnv) publishFiles(number int64, want map[string][]byte, inlineTree int) map[string]int {
+	e.t.Helper()
 	claim := e.claim()
-
-	want := map[string][]byte{} // path → content
-	add := func(path string, content []byte) { want[path] = content }
-	for i := range 300 {
-		add(fmt.Sprintf("pkg/f%03d.go", i), []byte(fmt.Sprintf("package pkg\n\n// F%d is file %d.\n%s", i, i, strings.Repeat("// filler\n", 100))))
-	}
-	// Big text files that still go inline, together more than one request's
-	// budget; one text file too big to inline; two binary files.
-	for i := range 9 {
-		add(fmt.Sprintf("data/big%d.txt", i), []byte(strings.Repeat(fmt.Sprintf("line %d\n", i), server.MaxInlineFile/7)))
-	}
-	add("data/huge.txt", []byte(strings.Repeat("y", server.MaxInlineFile)+"\n"))
-	add("assets/a.png", append(slices.Clone(logo), 'a'))
-	add("assets/b.png", append(slices.Clone(logo), 'b'))
 	changes := &api.Changes{BaseSHA: e.gh.baseSHA(recipeRepo), Files: []api.FileChange{{Path: "old.txt", Deleted: true}}}
 	for path, content := range want {
 		changes.Files = append(changes.Files, api.FileChange{Path: path, Mode: "100644", Content: base64.StdEncoding.EncodeToString(content)})
 	}
-
 	before := e.gh.callCounts()
-	if _, err := e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: changes}); err != nil {
-		t.Fatal(err)
+	if _, err := e.runner.CompleteAttempt(context.Background(), claim.AttemptID, api.CompleteRequest{Changes: changes}); err != nil {
+		e.t.Fatal(err)
 	}
-	d := e.waitFor(1, "the pull request to open", prState(api.PROpen))
-	after := e.gh.callCounts()
-	total := 0
-	for name, n := range after {
-		total += n - before[name]
+	d := e.waitFor(number, "the pull request to open", prState(api.PROpen))
+	calls := e.gh.callCounts()
+	for name, n := range before {
+		calls[name] -= n
 	}
-	if blobs := after["POST blobs"] - before["POST blobs"]; blobs != 3 {
-		t.Errorf("%d blobs, want 3 (one big text file, two binary files)", blobs)
-	}
-	if trees := after["POST trees"] - before["POST trees"]; trees != 2 {
-		t.Errorf("%d create-tree requests, want 2", trees)
-	}
-	// A token, the repository, the base commit, 3 blobs, 2 trees, the commit,
-	// the branch and the pull request.
-	if total > 11 {
-		t.Errorf("opening the pull request took %d requests: %v then %v", total, before, after)
-	}
-
 	e.gh.inspect(recipeRepo, func(g *fakeGit) {
 		for i, req := range g.treeReqs {
 			size := 0
@@ -343,20 +312,75 @@ func TestLargeChangeTakesFewRequests(t *testing.T) {
 					size += len(c)
 				}
 			}
-			if size > server.MaxInlineTree {
-				t.Errorf("create-tree request %d carried %d bytes inline; the budget is %d", i, size, server.MaxInlineTree)
+			if size > inlineTree {
+				e.t.Errorf("create-tree request %d carried %d bytes inline; the budget is %d", i, size, inlineTree)
 			}
+		}
+		if g.treeReqs[0][0]["path"] != "old.txt" {
+			e.t.Errorf("deletions should come first")
 		}
 		files := committed(g, d.PR.Branch)
 		if _, ok := files["old.txt"]; ok || len(files) != len(want)+2 { // README.md and scripts/build.sh stay
-			t.Errorf("committed %d files, want %d", len(files), len(want)+2)
+			e.t.Errorf("committed %d files, want %d", len(files), len(want)+2)
 		}
 		for path, content := range want {
 			if files[path] != (fakeEntry{"100644", blobSHA(content)}) {
-				t.Errorf("committed %s = %+v, want blob %s", path, files[path], blobSHA(content))
+				e.t.Errorf("committed %s = %+v, want blob %s", path, files[path], blobSHA(content))
 			}
 		}
 	})
+	return calls
+}
+
+// TestLargeChangeTakesFewRequests opens a pull request for 300 source files
+// and a few more: the text goes inline in one create-tree request, and only
+// binary or big files take a blob request each. One blob per file would
+// have been 303 requests, well past GitHub's limit of about 80
+// content-creating requests a minute.
+func TestLargeChangeTakesFewRequests(t *testing.T) {
+	e := newPREnv(t)
+	e.run(10 * time.Millisecond)
+	e.addTask("Big change")
+	want := map[string][]byte{}
+	for i := range 300 {
+		want[fmt.Sprintf("pkg/f%03d.go", i)] = []byte(fmt.Sprintf("package pkg\n\n// F%d is file %d.\n%s", i, i, strings.Repeat("// filler\n", 100)))
+	}
+	want["data/huge.txt"] = []byte(strings.Repeat("y", server.MaxInlineFile) + "\n") // too big to inline
+	want["assets/a.png"] = append(slices.Clone(logo), 'a')
+	want["assets/b.png"] = append(slices.Clone(logo), 'b')
+
+	calls := e.publishFiles(1, want, server.MaxInlineTree)
+	if calls["POST blobs"] != 3 || calls["POST trees"] != 1 {
+		t.Errorf("%d blobs and %d create-tree requests; want 3 (a big text file, two binary files) and 1", calls["POST blobs"], calls["POST trees"])
+	}
+	// A token, the repository, the base commit, 3 blobs, the tree, the
+	// commit, the branch and the pull request.
+	total := 0
+	for _, n := range calls {
+		total += n
+	}
+	if total > 10 {
+		t.Errorf("opening the pull request took %d requests: %v", total, calls)
+	}
+}
+
+// TestTreeRequestsChain checks a change with more text than one create-tree
+// request carries: it takes a chain of them, each building on the last.
+func TestTreeRequestsChain(t *testing.T) {
+	e := newPREnv(t)
+	server.SetInlineBudget(e.srv.Load(), 1<<10, 4<<10)
+	e.run(10 * time.Millisecond)
+	e.addTask("Big change")
+	want := map[string][]byte{}
+	for i := range 20 {
+		want[fmt.Sprintf("pkg/f%02d.txt", i)] = []byte(strings.Repeat(fmt.Sprintf("%d", i%10), 999) + "\n") // 1000 bytes
+	}
+	want["pkg/big.txt"] = []byte(strings.Repeat("z", 2<<10)) // over the file budget: a blob
+
+	calls := e.publishFiles(1, want, 4<<10)
+	if calls["POST blobs"] != 1 || calls["POST trees"] != 5 {
+		t.Errorf("%d blobs and %d create-tree requests; want 1 and 5 (4 KB of files each)", calls["POST blobs"], calls["POST trees"])
+	}
 }
 
 func TestClosedPullRequestFailsTheTask(t *testing.T) {

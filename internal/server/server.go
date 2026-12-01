@@ -70,6 +70,7 @@ type Server struct {
 
 	publishWake    chan struct{} // a completion left a pull request to open
 	publishBackoff time.Duration // first wait between tries at opening one
+	inline         inlineBudget  // what goes inline when building a commit; defaultInline
 
 	stopOnce sync.Once
 	stopping chan struct{} // closed by Stop; ends held polls
@@ -97,7 +98,7 @@ func New(cfg Config) *Server {
 	s := &Server{
 		cfg: cfg, store: cfg.Store, log: cfg.Log, gh: cfg.GitHub,
 		setupSessions: map[string]time.Time{}, setupStates: map[string]time.Time{},
-		publishWake: make(chan struct{}, 1), publishBackoff: 2 * time.Second,
+		publishWake: make(chan struct{}, 1), publishBackoff: 2 * time.Second, inline: defaultInline,
 		stopping: make(chan struct{}),
 	}
 	mux := http.NewServeMux()

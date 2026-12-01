@@ -6,8 +6,10 @@ import "time"
 // request, for tests. Call it before Run.
 func SetPublishBackoff(s *Server, d time.Duration) { s.publishBackoff = d }
 
-// The inline budgets for create-tree requests.
-const (
-	MaxInlineFile = maxInlineFile
-	MaxInlineTree = maxInlineTree
-)
+// SetInlineBudget changes how much goes inline in create-tree requests: at
+// most file bytes of one file, and tree bytes in one request. Call it
+// before Run.
+func SetInlineBudget(s *Server, file, tree int) { s.inline = inlineBudget{file, tree} }
+
+// The inline budget a server starts with.
+var MaxInlineFile, MaxInlineTree = defaultInline.file, defaultInline.tree

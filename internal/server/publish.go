@@ -499,8 +499,12 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 	return pr, branch, nil
 }
 
-// How much of a change goes inline, as content in the create-tree request,
-// rather than through a create-blob request per file.
+// inlineBudget is how much of a change goes inline, as content in the
+// create-tree request, rather than through a create-blob request per file:
+// files of at most file bytes, at most tree bytes of them in one request.
+type inlineBudget struct{ file, tree int }
+
+// defaultInline is the inline budget.
 //
 // GitHub counts every blob, tree and commit it creates against a secondary
 // rate limit of about 80 content-creating requests a minute (and 500 an
@@ -510,23 +514,21 @@ func (s *Server) openPR(ctx context.Context, p store.Publication) (github.PullRe
 // UTF-8 without NUL bytes (git's own test for binary). Everything else still
 // takes a blob request.
 //
-// maxInlineFile keeps big text files (lockfiles, generated code, data) to a
-// blob request of their own. A change is at most api.MaxChangesBytes, so
-// there can be at most 40 of them, and an ordinary change of source files
-// fits in one tree request.
+// The file limit, 512 KiB, keeps big text files (lockfiles, generated code,
+// data) to a blob request of their own. A change is at most
+// api.MaxChangesBytes, so there can be at most 40 of them, and an ordinary
+// change of source files fits in one tree request.
 //
-// maxInlineTree caps the content one tree request carries. GitHub doesn't
+// The tree limit, 4 MiB, caps the content one tree request carries (counted
+// before JSON escaping, which adds little to source code). GitHub doesn't
 // document a body limit for the endpoint, but it gives up on any request it
 // takes more than 10 seconds to process; a few MiB keeps each one quick. A
 // bigger change takes a chain of tree requests, each building on the last:
 // at most 6 for the largest change jove takes.
-const (
-	maxInlineFile = 512 << 10
-	maxInlineTree = 4 << 20
-)
+var defaultInline = inlineBudget{file: 512 << 10, tree: 4 << 20}
 
 // buildTree makes the commit's tree: base with files applied. Text goes
-// inline, within the budgets above; other files are stored as blobs first.
+// inline, within s.inline; other files are stored as blobs first.
 // Errors say which step failed, as a *publishError.
 func (s *Server) buildTree(ctx context.Context, token string, repoID int64, base string, files []store.PublishFile) (string, error) {
 	entries := make([]github.TreeEntry, 0, len(files))
@@ -543,7 +545,7 @@ func (s *Server) buildTree(ctx context.Context, token string, repoID int64, base
 			continue
 		}
 		e := github.TreeEntry{Path: f.Path, Mode: f.Mode}
-		if inline(f.Content) {
+		if s.inline.fits(f.Content) {
 			text := string(f.Content)
 			e.Content = &text
 		} else {
@@ -560,7 +562,7 @@ func (s *Server) buildTree(ctx context.Context, token string, repoID int64, base
 		n, size := 0, 0
 		for ; n < len(entries); n++ {
 			if c := entries[n].Content; c != nil {
-				if size+len(*c) > maxInlineTree && n > 0 {
+				if size+len(*c) > s.inline.tree && n > 0 {
 					break
 				}
 				size += len(*c)
@@ -575,9 +577,9 @@ func (s *Server) buildTree(ctx context.Context, token string, repoID int64, base
 	return tree, nil
 }
 
-// inline reports whether a file can go inline in a create-tree request.
-func inline(content []byte) bool {
-	return len(content) <= maxInlineFile && utf8.Valid(content) && bytes.IndexByte(content, 0) < 0
+// fits reports whether a file can go inline in a create-tree request.
+func (b inlineBudget) fits(content []byte) bool {
+	return len(content) <= b.file && utf8.Valid(content) && bytes.IndexByte(content, 0) < 0
 }
 
 // findRepo looks a repository up by GitHub's id for it, which survives
