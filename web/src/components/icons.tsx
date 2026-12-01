@@ -1,5 +1,13 @@
+import type { CSSProperties } from "react"
 import type { Priority } from "@/lib/types"
 import { cn } from "@/lib/utils"
+
+// hashOf turns a handle into a stable number, for picking its colour.
+function hashOf(s: string) {
+  let hash = 0
+  for (const ch of s) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+  return hash
+}
 
 // StatusIcon draws Linear-style state circles: empty while queued, filling up
 // as work moves forward, solid with a mark once it's over.
@@ -86,8 +94,7 @@ export function PersonAvatar({ person, className = "size-8" }: { person: { handl
 
 export function Avatar({ name, className }: { name: string; className?: string }) {
   const person = name.split("/")[0]
-  let hash = 0
-  for (const ch of person) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+  const hash = hashOf(person)
   return (
     <span
       title={name}
@@ -102,9 +109,18 @@ export function Avatar({ name, className }: { name: string; className?: string }
   )
 }
 
+// The hues a group's mark can take. Its handle picks one, so a group keeps
+// its colour everywhere with nothing to set. The tint is .group-mark in
+// index.css.
+const GROUP_HUES = [262, 200, 152, 28, 340, 48, 290, 176]
+
+// GroupMark is a group's initial on a tile tinted in the group's colour.
 export function GroupMark({ handle, className }: { handle: string; className?: string }) {
   return (
-    <span className={cn("flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-foreground/10 text-[10px] font-semibold uppercase", className)}>
+    <span
+      className={cn("group-mark flex size-5 shrink-0 items-center justify-center rounded-[5px] text-[10px] font-bold uppercase", className)}
+      style={{ "--mark-hue": GROUP_HUES[hashOf(handle) % GROUP_HUES.length] } as CSSProperties}
+    >
       {handle[0]}
     </span>
   )

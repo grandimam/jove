@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronDown, ChevronsUpDown, Compass, Cpu, Hash, Home, LayoutGrid, LogOut, Monitor, Moon, Plus, Sun } from "lucide-react"
+import { ChevronDown, ChevronsUpDown, Compass, Cpu, Home, LogOut, Monitor, Moon, Plus, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
@@ -23,10 +23,10 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupAction,
-  SidebarGroupContent,
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -149,49 +149,64 @@ function OwnerSection({
   canCreate: boolean
   onNewProject: () => void
 }) {
+  // The group's own row is its overview link. Projects indent so their # sits
+  // under the group's name. The # is a muted text character, centred in the
+  // icon slot, so it still marks each project when the sidebar collapses.
   return (
     <Collapsible defaultOpen className="group/collapsible">
       <SidebarGroup>
-        <SidebarGroupLabel asChild className="gap-2 pr-8">
-          <CollapsibleTrigger>
-            <GroupMark handle={owner} className="size-4 text-[9px]" />
-            <span className="truncate">{label}</span>
-            <ChevronDown className="ml-auto transition-transform group-data-[state=closed]/collapsible:-rotate-90" />
-          </CollapsibleTrigger>
-        </SidebarGroupLabel>
-        {canCreate && (
-          <SidebarGroupAction title="New project" onClick={onNewProject}>
-            <Plus /> <span className="sr-only">New project</span>
-          </SidebarGroupAction>
-        )}
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              asChild
+              isActive={pathname === `/${owner}`}
+              tooltip={label}
+              className={cn("font-medium text-sidebar-accent-foreground", canCreate && "group-has-data-[sidebar=menu-action]/menu-item:pr-14")}
+            >
+              <Link to={`/${owner}`}>
+                <GroupMark handle={owner} className="size-4 rounded-[4px] text-[10px]" />
+                <span>{label}</span>
+              </Link>
+            </SidebarMenuButton>
+            <CollapsibleTrigger asChild>
+              <SidebarMenuAction title="Show or hide projects" className={cn("text-muted-foreground", canCreate && "right-7")}>
+                <ChevronDown className="transition-transform group-data-[state=closed]/collapsible:-rotate-90" />
+                <span className="sr-only">Show or hide {label}'s projects</span>
+              </SidebarMenuAction>
+            </CollapsibleTrigger>
+            {canCreate && (
+              <SidebarMenuAction title="New project" onClick={onNewProject} className="text-muted-foreground">
+                <Plus /> <span className="sr-only">New project</span>
+              </SidebarMenuAction>
+            )}
+          </SidebarMenuItem>
+        </SidebarMenu>
         <CollapsibleContent>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={pathname === `/${owner}`} tooltip={`${label} overview`}>
-                  <Link to={`/${owner}`}>
-                    <LayoutGrid /> <span>Overview</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {projects.map((p) => {
-                const href = `/${p.owner}/${p.name}`
-                return (
-                  <SidebarMenuItem key={p.name}>
-                    <SidebarMenuButton
-                      asChild
-                      tooltip={`${p.owner}/${p.name}`}
-                      isActive={pathname === href || pathname.startsWith(href + "/")}
-                    >
-                      <Link to={href}>
-                        <Hash /> <span>{p.name}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )
-              })}
-            </SidebarMenu>
-          </SidebarGroupContent>
+          <SidebarMenu>
+            {projects.map((p) => {
+              const href = `/${p.owner}/${p.name}`
+              return (
+                <SidebarMenuItem key={p.name}>
+                  <SidebarMenuButton
+                    asChild
+                    tooltip={`${p.owner}/${p.name}`}
+                    isActive={pathname === href || pathname.startsWith(href + "/")}
+                    className="group/project pl-6"
+                  >
+                    <Link to={href}>
+                      <span
+                        aria-hidden
+                        className="w-4 shrink-0 text-center text-[15px] font-medium text-muted-foreground/80 group-data-[active=true]/project:text-sidebar-accent-foreground/60"
+                      >
+                        #
+                      </span>
+                      <span>{p.name}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )
+            })}
+          </SidebarMenu>
         </CollapsibleContent>
       </SidebarGroup>
     </Collapsible>

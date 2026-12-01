@@ -147,6 +147,12 @@
   }
 }
 
+/* Group marks: a soft tile in the group's own hue (GroupMark sets --mark-hue). */
+@layer components {
+  .group-mark { background: hsl(var(--mark-hue) 75% 90%); color: hsl(var(--mark-hue) 55% 34%); }
+  .dark .group-mark { background: hsl(var(--mark-hue) 35% 22%); color: hsl(var(--mark-hue) 75% 74%); }
+}
+
 /* Task specs */
 .markdown > * + * { margin-top: 0.75em; }
 .markdown h1, .markdown h2, .markdown h3 { font-weight: 600; line-height: 1.3; }
