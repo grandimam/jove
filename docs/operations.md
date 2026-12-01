@@ -29,6 +29,17 @@ systemctl list-timers jove-backup.timer     # when the next one runs
 journalctl -u jove-backup                   # what each run did
 ```
 
+jove watches them too. When `backups` exists beside its database, as
+`/var/lib/jove/backups` does after the first run, `/v1/health` adds
+`"backups"`: `"ok"` if the newest finished backup is under 26 hours old,
+`"stale"` if it's older and `"missing"` if there are none. Unfinished
+`.partial-*` directories don't count, and a server without that directory
+leaves the field out. It says only that word, never paths or times, and
+looks again at most once a minute. The uptime check fails on `stale` or
+`missing` (see [Uptime monitoring](#uptime-monitoring)), so if the daily
+backup stops working, an alert goes up about two hours after the first run
+it misses.
+
 Backups on the host don't survive losing the host. `make backup-pull` copies
 the newest one to `~/jove-backups/` on your machine and checks it. It uses
 the same `JOVE_DEPLOY_HOST` and `JOVE_DEPLOY_KEY` as `make deploy`. Keep that
@@ -104,7 +115,11 @@ Actions, which costs nothing for a public repo. It runs
 - the TLS certificate has more than 14 days left. Caddy renews about 30 days
   ahead, so this means renewal is failing;
 - `/install.sh` is the install script, not the page the web app serves for
-  unknown paths.
+  unknown paths;
+- `/v1/health` doesn't report the backups as `"stale"` or `"missing"` (see
+  [Backups](#backups)). It passes on `"ok"`, and on no `"backups"` field at
+  all, saying it's not reported: a server that keeps no backups beside its
+  database, or runs a version from before the field, doesn't fail it.
 
 A failed check is retried once, 30 seconds later, so a single blip doesn't
 count. If it still fails, the run opens an issue titled `jove.run is down`

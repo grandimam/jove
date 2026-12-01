@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks that jove.run is up: the API answers, the web app and the install
-# script are served, GitHub sign-in is still connected and the TLS
-# certificate isn't about to expire. A failed check is retried once after a
-# pause, so a single blip doesn't count as an outage.
+# script are served, GitHub sign-in is still connected, the TLS certificate
+# isn't about to expire and the daily backups are keeping up. A failed check
+# is retried once after a pause, so a single blip doesn't count as an outage.
 #
 #   make uptime                          check and print the results
 #   ./deploy/check-uptime.sh --issues    ...then open, update or close the alert issue
@@ -168,8 +168,30 @@ check_install() {
 	detail="a shell script, $(wc -c <"$tmp/install" | tr -d ' ') bytes"
 }
 
-names=(health home auth tls install)
-titles=("API health" "home page" "GitHub sign-in" "TLS certificate" "install.sh")
+check_backups() {
+	local url=$base/v1/health backups
+	get backups "$url" || return 1
+	backups=$(sed -n 's/.*"backups":"\([^"]*\)".*/\1/p' "$tmp/backups")
+	case "$backups" in
+	ok) detail="the newest backup is under 26 hours old" ;;
+	"") detail="not reported: the server keeps no backups beside its database, or predates this check" ;;
+	stale)
+		detail="the newest backup is over 26 hours old, so the daily backup is failing; see journalctl -u jove-backup on the host"
+		return 1
+		;;
+	missing)
+		detail="there are no finished backups; see journalctl -u jove-backup on the host"
+		return 1
+		;;
+	*)
+		detail="$url said \"backups\":\"$backups\", which this check doesn't know"
+		return 1
+		;;
+	esac
+}
+
+names=(health home auth tls install backups)
+titles=("API health" "home page" "GitHub sign-in" "TLS certificate" "install.sh" "backups")
 status=()
 details=()
 version=""
