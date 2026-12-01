@@ -505,6 +505,46 @@ func TestPublishFailure(t *testing.T) {
 	}
 }
 
+func TestRateLimitsAreWaitedOut(t *testing.T) {
+	ctx := context.Background()
+	e := newPREnv(t)
+	// An hour between tries at failures: if a rate limit counted as one, the
+	// pull request couldn't open in time.
+	e.run(time.Hour)
+
+	// GitHub's secondary rate limit says to come back in a second, twice:
+	// jove waits as told, then carries on where it was.
+	e.addTask("Add search")
+	claim := e.claim()
+	e.gh.rateLimitNext("POST trees", 2, "1")
+	e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: someChanges(e.gh.baseSHA(recipeRepo))})
+	e.waitFor(1, "the pull request to open after waiting out the rate limit", prState(api.PROpen))
+	times := e.gh.callTimes("POST trees")
+	if len(times) != 3 || e.gh.count("POST blobs") != 1 {
+		t.Fatalf("%d create-tree requests, %d blobs; want 3 and 1", len(times), e.gh.count("POST blobs"))
+	}
+	for i := 1; i < len(times); i++ {
+		if gap := times[i].Sub(times[i-1]); gap < time.Second {
+			t.Errorf("asked again after %v; GitHub said to wait a second", gap)
+		}
+	}
+
+	// Asked to wait longer than jove does, it gives up at once, without
+	// asking again, and says why.
+	e.addTask("Add filters")
+	claim = e.claim()
+	e.gh.rateLimitNext("POST commits", 1, "3600")
+	before := e.gh.count("POST commits")
+	e.runner.CompleteAttempt(ctx, claim.AttemptID, api.CompleteRequest{Changes: someChanges(e.gh.baseSHA(recipeRepo))})
+	d := e.waitFor(2, "the pull request to fail", prState(api.PRFailed))
+	if !strings.Contains(d.PR.Error, "GitHub kept rate limiting jove") || !strings.Contains(d.PR.Error, "make the commit") || d.Status != api.StatusFailed {
+		t.Fatalf("rate limited: %s, PR %+v", d.Status, d.PR)
+	}
+	if n := e.gh.count("POST commits") - before; n != 1 {
+		t.Fatalf("made the commit %d times; GitHub said to wait an hour", n)
+	}
+}
+
 func TestPublisherResumesAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	e := newPREnv(t)

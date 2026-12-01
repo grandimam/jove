@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,8 @@ type Client struct {
 	WebBase string // https://github.com
 	APIBase string // https://api.github.com
 	HTTP    *http.Client
+
+	sleep func(context.Context, time.Duration) error // waits out rate limits; tests replace it
 }
 
 func New() *Client {
@@ -229,6 +232,13 @@ type Error struct {
 	// Details are the messages GitHub lists under "errors", which often say
 	// more than Message (a 422's Message is usually just "Validation Failed").
 	Details []string
+	// RateLimited means GitHub turned the request away for going over one of
+	// its rate limits, primary or secondary, rather than for what it asked.
+	RateLimited bool
+	// RetryAfter is how long GitHub said to wait before trying again: its
+	// retry-after header, or the time until x-ratelimit-reset once
+	// x-ratelimit-remaining is 0. It's 0 if GitHub didn't say.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {
@@ -261,16 +271,99 @@ func HasStatus(err error, statuses ...int) bool {
 	return false
 }
 
+// RateLimitWaits says how long calls may wait out GitHub's rate limits; see
+// WaitOutRateLimits.
+type RateLimitWaits struct {
+	Max    time.Duration                        // the longest single wait; if GitHub asks for longer, the call fails
+	Total  time.Duration                        // every wait together, across all the calls under the context
+	OnWait func(wait time.Duration, err *Error) // called before each wait, if set
+}
+
+type rateLimitKey struct{}
+
+type rateLimitBudget struct {
+	RateLimitWaits
+	mu   sync.Mutex
+	left time.Duration
+}
+
+// WaitOutRateLimits returns a context under which a call that GitHub turns
+// away for going over a rate limit waits as long as GitHub says, then tries
+// again, rather than failing, within w's limits. GitHub's docs say to wait
+// for its retry-after header, or until x-ratelimit-reset once
+// x-ratelimit-remaining is 0, or otherwise for at least a minute, backing
+// off further if it keeps happening; and that an integration that keeps
+// sending requests while it's limited may be banned. Calls without it fail
+// at once with the rate limit error, which suits anything a person is
+// waiting on.
+func WaitOutRateLimits(ctx context.Context, w RateLimitWaits) context.Context {
+	return context.WithValue(ctx, rateLimitKey{}, &rateLimitBudget{RateLimitWaits: w, left: w.Total})
+}
+
+// take reserves a wait of d, reporting false if it's longer than allowed.
+func (b *rateLimitBudget) take(d time.Duration) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if d > b.Max || d > b.left {
+		return false
+	}
+	b.left -= d
+	return true
+}
+
+// api sends a request, waiting out rate limits if ctx allows it (see
+// WaitOutRateLimits).
 func (c *Client) api(ctx context.Context, method, path, token string, in, out any) error {
-	var body io.Reader
+	var body []byte
 	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
 			return err
 		}
-		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.APIBase+path, body)
+	budget, _ := ctx.Value(rateLimitKey{}).(*rateLimitBudget)
+	for limited := 0; ; limited++ {
+		err := c.do(ctx, method, path, token, body, out)
+		var e *Error
+		if budget == nil || !errors.As(err, &e) || !e.RateLimited {
+			return err
+		}
+		wait := e.RetryAfter
+		if wait <= 0 {
+			wait = time.Minute << min(limited, 10) // a minute, then doubling
+		}
+		if !budget.take(wait) {
+			return err
+		}
+		if budget.OnWait != nil {
+			budget.OnWait(wait, e)
+		}
+		if c.wait(ctx, wait) != nil {
+			return err
+		}
+	}
+}
+
+func (c *Client) wait(ctx context.Context, d time.Duration) error {
+	if c.sleep != nil {
+		return c.sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (c *Client) do(ctx context.Context, method, path, token string, body []byte, out any) error {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.APIBase+path, rd)
 	if err != nil {
 		return err
 	}
@@ -279,7 +372,7 @@ func (c *Client) api(ctx context.Context, method, path, token string, in, out an
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	if in != nil {
+	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.HTTP.Do(req)
@@ -293,7 +386,13 @@ func (c *Client) api(ctx context.Context, method, path, token string, in, out an
 			Errors  []json.RawMessage `json:"errors"`
 		}
 		json.NewDecoder(resp.Body).Decode(&e)
-		out := &Error{Status: resp.StatusCode, Message: e.Message}
+		out := &Error{Status: resp.StatusCode, Message: e.Message, RetryAfter: retryAfter(resp.Header, time.Now())}
+		// Primary and secondary limits both answer 403 or 429; a 403 is a
+		// limit only if GitHub says so, since it also means "not allowed".
+		out.RateLimited = resp.StatusCode == http.StatusTooManyRequests ||
+			resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" ||
+				resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+				strings.Contains(strings.ToLower(e.Message), "rate limit"))
 		for _, raw := range e.Errors {
 			// Each entry is an object with a message, or sometimes a bare string.
 			var d struct {
@@ -313,6 +412,27 @@ func (c *Client) api(ctx context.Context, method, path, token string, in, out an
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// retryAfter reads how long GitHub said to wait from a response's headers,
+// in the order GitHub's docs give: retry-after (in seconds), then, if
+// x-ratelimit-remaining is 0, x-ratelimit-reset (in UTC epoch seconds).
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	if s := strings.TrimSpace(h.Get("Retry-After")); s != "" {
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil && n >= 0 {
+			return time.Duration(n) * time.Second
+		}
+		if t, err := http.ParseTime(s); err == nil {
+			return max(t.Sub(now), 0)
+		}
+	}
+	if h.Get("X-RateLimit-Remaining") == "0" {
+		if n, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			// The reset is in whole seconds; one more makes sure it's passed.
+			return max(time.Unix(n, 0).Sub(now), 0) + time.Second
+		}
+	}
+	return 0
 }
 
 // AppJWT is the App's own credential: a short-lived JWT signed with its

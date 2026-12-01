@@ -38,7 +38,8 @@ type fakeGH struct {
 	git    map[string]*fakeGit // by lowercase owner/name
 	scoped []github.TokenScope // scoped token requests, in order
 	fails  map[string]*fakeFail
-	calls  map[string]int // requests per endpoint name
+	calls  map[string]int         // requests per endpoint name
+	when   map[string][]time.Time // when each endpoint's requests came
 
 	gitRoot string   // real bare repositories served over HTTP, as <root>/<owner>/<name>.git
 	gitAuth []string // the Authorization header of each git request
@@ -79,6 +80,8 @@ type fakePull struct {
 type fakeFail struct {
 	status int
 	times  int // -1: until cleared
+	msg    string
+	header http.Header
 }
 
 // failNext makes the next times calls to endpoint answer status (times -1:
@@ -87,7 +90,26 @@ type fakeFail struct {
 func (f *fakeGH) failNext(endpoint string, status, times int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.fails[endpoint] = &fakeFail{status, times}
+	f.fails[endpoint] = &fakeFail{status: status, times: times, msg: "simulated failure"}
+}
+
+// rateLimitNext makes the next times calls to endpoint answer as GitHub does
+// over its secondary rate limit, saying to retry after retryAfter seconds.
+func (f *fakeGH) rateLimitNext(endpoint string, times int, retryAfter string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fails[endpoint] = &fakeFail{
+		status: http.StatusForbidden, times: times,
+		msg:    "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+		header: http.Header{"Retry-After": {retryAfter}, "X-Ratelimit-Remaining": {"4990"}},
+	}
+}
+
+// callTimes is when each request to endpoint came.
+func (f *fakeGH) callTimes(endpoint string) []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.when[endpoint])
 }
 
 func (f *fakeGH) clearFail(endpoint string) {
@@ -219,7 +241,7 @@ func (f *fakeGH) newRepo(full string, private bool) github.Repo {
 func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 	f := &fakeGH{
 		t: t, nextID: 1000, insts: map[int64]*fakeInst{}, exists: map[string]bool{},
-		git: map[string]*fakeGit{}, fails: map[string]*fakeFail{}, calls: map[string]int{},
+		git: map[string]*fakeGit{}, fails: map[string]*fakeFail{}, calls: map[string]int{}, when: map[string][]time.Time{},
 	}
 	add := func(id int64, login, typ, selection string, repos ...string) {
 		in := &fakeInst{repos: map[string]github.Repo{}}
@@ -262,6 +284,7 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.calls[name]++
+			f.when[name] = append(f.when[name], time.Now())
 			if fl := f.fails[name]; fl != nil {
 				if fl.times > 0 {
 					fl.times--
@@ -269,7 +292,8 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 				if fl.times == 0 {
 					delete(f.fails, name)
 				}
-				fail(w, fl.status, "simulated failure")
+				maps.Copy(w.Header(), fl.header)
+				fail(w, fl.status, fl.msg)
 				return
 			}
 			h(w, r)

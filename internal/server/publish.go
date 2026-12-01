@@ -106,15 +106,32 @@ func lostAccess(repo string, err error) string {
 	}
 	switch {
 	case ge.Status == http.StatusNotFound, ge.Status == http.StatusUnprocessableEntity,
-		ge.Status == http.StatusForbidden && !rateLimited(ge):
+		ge.Status == http.StatusForbidden && !ge.RateLimited:
 		return fmt.Sprintf("jove can't reach %s on GitHub any more (GitHub said: %s). Give the jove GitHub app access to the repository, or connect another one in the project's settings, then retry the task.", repo, ge.Explain())
 	}
 	return ""
 }
 
-func rateLimited(e *github.Error) bool {
-	return e.Status == http.StatusTooManyRequests ||
-		e.Status == http.StatusForbidden && strings.Contains(strings.ToLower(e.Message), "rate limit")
+// The publisher waits out GitHub's rate limits rather than failing: as long
+// as GitHub asks, up to maxRateLimitWait at a time, and up to
+// rateLimitPatience in all for one pull request. Secondary limits usually
+// ask for a minute or so. Other pull requests wait their turn meanwhile, so
+// the patience has an end; past it, the pull request fails, saying to retry
+// later.
+const (
+	maxRateLimitWait  = 10 * time.Minute
+	rateLimitPatience = 30 * time.Minute
+)
+
+// patiently lets the GitHub calls under ctx wait out rate limits, saying so
+// in the log.
+func (s *Server) patiently(ctx context.Context, what string) context.Context {
+	return github.WaitOutRateLimits(ctx, github.RateLimitWaits{
+		Max: maxRateLimitWait, Total: rateLimitPatience,
+		OnWait: func(wait time.Duration, err *github.Error) {
+			s.log.Warn("GitHub is rate limiting jove; waiting before "+what, "wait", wait, "err", err)
+		},
+	})
 }
 
 // wakePublisher tells the publisher there may be a pull request to open.
@@ -190,14 +207,16 @@ func (s *Server) withRetries(ctx context.Context, installationID int64, what str
 }
 
 // temporary reports whether a GitHub failure might go away on its own: no
-// answer at all, GitHub's own errors, rate limits, or a token it stopped
-// accepting (a fresh one is minted next time).
+// answer at all, GitHub's own errors, or a token it stopped accepting (a
+// fresh one is minted next time). A rate limit isn't: the call already
+// waited as long as jove will (see patiently), and asking again sooner than
+// GitHub said only makes it worse.
 func temporary(err error) bool {
 	var ge *github.Error
 	if !errors.As(err, &ge) {
 		return true
 	}
-	return ge.Status >= 500 || ge.Status == http.StatusUnauthorized || rateLimited(ge)
+	return ge.Status >= 500 || ge.Status == http.StatusUnauthorized
 }
 
 // publish opens one attempt's pull request, trying again while GitHub's
@@ -224,7 +243,9 @@ func (s *Server) publish(ctx context.Context, attemptID int64) {
 	}
 	var pr github.PullRequest
 	var branch string
-	err = s.withRetries(ctx, p.InstallationID, "opening a pull request for "+ref, func() (err error) {
+	what := "opening a pull request for " + ref
+	ctx = s.patiently(ctx, what)
+	err = s.withRetries(ctx, p.InstallationID, what, func() (err error) {
 		pr, branch, err = s.openPR(ctx, p)
 		return err
 	})
@@ -277,6 +298,7 @@ func (s *Server) closeSuperseded(ctx context.Context, pr store.SupersededPR) {
 		return
 	}
 	installationID, repoID := loc.InstallationID, loc.RepoID
+	ctx = s.patiently(ctx, "closing "+pr.URL)
 	err = s.withRetries(ctx, installationID, "closing "+pr.URL, func() error {
 		token, err := s.installationToken(ctx, installationID)
 		if err != nil {
@@ -581,6 +603,8 @@ func explainPublish(p store.Publication, err error) string {
 	switch {
 	case !errors.As(err, &ge):
 		return "jove couldn't reach GitHub to open the pull request. Retry the task to try again."
+	case ge.RateLimited:
+		return fmt.Sprintf("GitHub kept rate limiting jove (%s) when it tried to %s, for longer than jove waits for one pull request. Retry the task in a while.", ge.Explain(), step)
 	case temporary(err):
 		return fmt.Sprintf("GitHub kept failing (%d %s) when jove tried to %s. Retry the task to try again.", ge.Status, ge.Explain(), step)
 	case step == stepBase && (ge.Status == http.StatusNotFound || ge.Status == http.StatusUnprocessableEntity):
