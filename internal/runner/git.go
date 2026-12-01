@@ -47,10 +47,12 @@ func CheckGit() error {
 
 // gitConfig is set for every git command the runner runs, ahead of anything
 // in the repository. It keeps git from asking for, or offering, your own
-// credentials, and from running a file-system monitor the repository names.
+// credentials, and from running a file-system monitor or hooks (such as
+// post-index-change, which `git add` runs) that an agent left in the clone.
 var gitConfig = [][2]string{
 	{"credential.helper", ""}, // the empty value clears every helper
 	{"core.fsmonitor", "false"},
+	{"core.hooksPath", os.DevNull},
 }
 
 // git runs a git command for the runner and returns its standard output.
