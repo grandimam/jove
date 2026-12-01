@@ -40,6 +40,7 @@ export interface Group {
   created_at: string
   github?: GitHubAccount
   people: Member[] // the first few members, owners first
+  max_queued_per_requester: number // per person, per project; 0 = no limit
 }
 
 export interface Member {
@@ -164,6 +165,12 @@ export interface Runner {
   last_seen_at?: string
   current?: string
   created_at: string
+  tags: string[] // a runner with tags takes only tasks sharing one (plus untagged ones, if include_untagged)
+  include_untagged: boolean
+  max_tasks_per_day?: number // daily caps: only shown to the runner's owner
+  max_agent_minutes_per_day?: number
+  capped_until?: string // resting at a daily cap until then
+  capped_by?: "tasks" | "agent_time"
 }
 
 export interface InsightTotals {

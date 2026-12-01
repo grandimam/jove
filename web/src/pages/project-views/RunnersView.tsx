@@ -3,11 +3,14 @@ import { usePageClass } from "@/components/mode"
 import { useState } from "react"
 import { Link } from "react-router"
 import { AddRunnerDialog } from "@/components/AddRunnerDialog"
+import { Tag } from "@/components/badges"
 import { Avatar } from "@/components/icons"
 import { EmptyState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { capsLabel, restingFor, runnerState } from "@/lib/runners"
 import { ago } from "@/lib/time"
+import type { Runner } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useProject } from "@/pages/project"
 
@@ -47,13 +50,16 @@ export function RunnersView() {
                 <TableHead>Runner</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Agent</TableHead>
+                <TableHead>Takes</TableHead>
                 <TableHead>Working on</TableHead>
                 <TableHead className="text-right">Last seen</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {list.map((r) => {
-                const state = !r.online ? "Offline" : r.current ? "Busy" : "Idle"
+                const state = runnerState(r)
+                const rest = restingFor(r)
+                const caps = capsLabel(r)
                 const n = r.current?.split("#").pop()
                 return (
                   <TableRow key={r.name} className="text-[13px]">
@@ -62,21 +68,27 @@ export function RunnersView() {
                         <Avatar name={r.name} />
                         {r.name}
                       </span>
+                      {caps && <span className="mt-0.5 block pl-7 text-xs text-muted-foreground">Caps: {caps}</span>}
                     </TableCell>
                     <TableCell>
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 capitalize">
                         <span
                           className={cn(
                             "size-2 rounded-full",
-                            state === "Busy" && "animate-pulse bg-running",
-                            state === "Idle" && "bg-review",
-                            state === "Offline" && "bg-muted-foreground/50",
+                            state === "busy" && "animate-pulse bg-running",
+                            state === "idle" && "bg-review",
+                            state === "resting" && "bg-running/50",
+                            state === "offline" && "bg-muted-foreground/50",
                           )}
                         />
                         {state}
                       </span>
+                      {state === "resting" && rest && <span className="block text-xs text-muted-foreground">{rest}</span>}
                     </TableCell>
                     <TableCell className="text-muted-foreground">{r.agent}</TableCell>
+                    <TableCell>
+                      <Takes runner={r} />
+                    </TableCell>
                     <TableCell>
                       {r.current && n ? (
                         <Link to={`/${owner}/${project}?task=${n}`} className="hover:underline">
@@ -96,5 +108,18 @@ export function RunnersView() {
       )}
       <AddRunnerDialog open={adding} onOpenChange={setAdding} project={`${owner}/${project}`} />
     </div>
+  )
+}
+
+// Takes shows which tasks a runner picks up: any, or those with its tags.
+function Takes({ runner }: { runner: Runner }) {
+  if (!runner.tags?.length) return <span className="text-muted-foreground">Any task</span>
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {runner.tags.map((t) => (
+        <Tag key={t}>{t}</Tag>
+      ))}
+      {runner.include_untagged && <span className="text-xs text-muted-foreground">+ untagged</span>}
+    </span>
   )
 }

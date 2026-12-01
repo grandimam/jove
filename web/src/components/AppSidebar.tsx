@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/sidebar"
 import { api } from "@/lib/api"
 import { useAuthStatus, useGroups, useMe, useMyRunners, useProjects } from "@/lib/queries"
+import { restingFor, runnerState } from "@/lib/runners"
 import type { Project, Runner } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -228,7 +229,7 @@ function RunnersSection() {
 }
 
 function RunnerItem({ runner }: { runner: Runner }) {
-  const state = !runner.online ? "offline" : runner.current ? "busy" : "idle"
+  const state = runnerState(runner)
   const [owner, project, n] = runner.current?.split(/[/#]/) ?? []
   const short = runner.name.split("/")[1] ?? runner.name
   const inner = (
@@ -239,6 +240,7 @@ function RunnerItem({ runner }: { runner: Runner }) {
             "size-2 rounded-full",
             state === "busy" && "animate-pulse bg-running",
             state === "idle" && "bg-review",
+            state === "resting" && "bg-running/50",
             state === "offline" && "bg-muted-foreground/50",
           )}
         />
@@ -253,7 +255,10 @@ function RunnerItem({ runner }: { runner: Runner }) {
           <Link to={`/${owner}/${project}?task=${n}`}>{inner}</Link>
         </SidebarMenuButton>
       ) : (
-        <SidebarMenuButton tooltip={`${runner.name} · ${state}`} className="cursor-default">
+        <SidebarMenuButton
+          tooltip={`${runner.name} · ${state === "resting" ? `resting ${restingFor(runner)}` : state}`}
+          className="cursor-default"
+        >
           {inner}
         </SidebarMenuButton>
       )}
