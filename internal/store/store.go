@@ -446,6 +446,9 @@ func (s *Store) GetTask(ctx context.Context, actor User, owner, project string, 
 		return api.TaskDetail{}, err
 	}
 	d.History, err = s.history(ctx, id)
+	if err == nil {
+		err = s.reviewDetail(ctx, actor, p, id, &d)
+	}
 	return d, err
 }
 

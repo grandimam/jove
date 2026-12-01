@@ -41,6 +41,9 @@ func (s *Store) ClaimTask(ctx context.Context, r Runner, lease time.Duration) (a
 			`SELECT COUNT(*) + 1 FROM task_attempts WHERE task_id = ?`, taskID).Scan(&claim.Attempt); err != nil {
 			return err
 		}
+		if claim.Feedback, err = claimFeedback(ctx, tx, taskID, claim.Attempt); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO task_attempts (task_id, number, runner_id, started_at, lease_expires_at)
 			VALUES (?, ?, ?, ?, ?)`, taskID, claim.Attempt, r.ID, now.UnixMilli(), expires.UnixMilli())
