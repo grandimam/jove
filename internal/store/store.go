@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -61,10 +62,14 @@ type User struct {
 
 type Store struct {
 	db           *sql.DB
-	path         string // "" for a :memory: database
+	path         string  // "" for a :memory: database
+	keep         *sql.DB // holds a :memory: database open; nil for a file
 	now          func() time.Time
 	onlineWindow time.Duration
 }
+
+// memoryDBs numbers the :memory: databases this process opens.
+var memoryDBs atomic.Int64
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -74,30 +79,50 @@ var migrations embed.FS
 func Open(ctx context.Context, path string) (*Store, error) {
 	pragmas := "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 	dsn := "file:" + path + "?" + pragmas + "&_pragma=journal_mode(WAL)"
-	if path == ":memory:" {
-		dsn = "file::memory:?" + pragmas
+	memory := path == ":memory:"
+	if memory {
+		// A memory database lasts only while a connection to it is open,
+		// and database/sql replaces a connection whose query a canceled
+		// request interrupted. So each store's memory database has a name
+		// its connections share, and an extra connection holds it open.
+		dsn = fmt.Sprintf("file:jove-memory-%d?mode=memory&cache=shared&%s", memoryDBs.Add(1), pragmas)
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	// SQLite allows one writer at a time. A single connection serializes
-	// access without SQLITE_BUSY errors and keeps a :memory: database shared.
-	// Because of this, code inside a transaction must only use the *sql.Tx.
+	// access without SQLITE_BUSY errors. Because of this, code inside a
+	// transaction must only use the *sql.Tx.
 	db.SetMaxOpenConns(1)
 
 	s := &Store{db: db, now: time.Now, onlineWindow: defaultOnlineWindow}
-	if path != ":memory:" {
+	if memory {
+		// The connection Ping opens stays in keep's pool, idle.
+		if s.keep, err = sql.Open("sqlite", dsn); err == nil {
+			err = s.keep.PingContext(ctx)
+		}
+		if err != nil {
+			s.Close()
+			return nil, fmt.Errorf("opening a memory database: %w", err)
+		}
+	} else {
 		s.path = path
 	}
 	if err := s.migrate(ctx); err != nil {
-		db.Close()
+		s.Close()
 		return nil, fmt.Errorf("migrating %s: %w", path, err)
 	}
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	err := s.db.Close()
+	if s.keep != nil {
+		s.keep.Close()
+	}
+	return err
+}
 
 // Path is the database's file, or "" for a :memory: database.
 func (s *Store) Path() string { return s.path }
