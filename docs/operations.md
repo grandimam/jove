@@ -89,3 +89,91 @@ kill %1 && rm -rf "$t"
 
 Use a copy, not the pulled backup itself: the server writes to its database.
 The copy holds real secrets, so delete it when you're done.
+
+## Uptime monitoring
+
+`.github/workflows/uptime.yml` checks jove.run every 10 minutes from GitHub
+Actions, which costs nothing for a public repo. It runs
+`deploy/check-uptime.sh --issues`, which checks that:
+
+- `/v1/health` answers 200 with `"status":"ok"` within 10 seconds (the run's
+  log records the version it reports);
+- `/` serves the web app's HTML;
+- `/v1/auth/status` says `"configured":true`, so people can still sign in
+  with GitHub;
+- the TLS certificate has more than 14 days left. Caddy renews about 30 days
+  ahead, so this means renewal is failing;
+- `/install.sh` is the install script, not the page the web app serves for
+  unknown paths.
+
+A failed check is retried once, 30 seconds later, so a single blip doesn't
+count. If it still fails, the run opens an issue titled `jove.run is down`
+with the label `uptime`, saying which checks failed, the errors, the time and
+a link to the run, or comments on that issue if it's already open. The run
+then fails, so GitHub sends its failed-run email. When all the checks pass
+again, it comments `Back up after N minutes` (counted from when the issue was
+opened) and closes the issue.
+
+Leave the `uptime` label to the workflow: it treats any open issue with that
+label as the current outage.
+
+Who hears about it:
+
+- Issue notifications go to people watching the repo. You watch your own
+  repos by default; keep the watch on "All Activity", or a custom watch that
+  includes issues. GitHub Mobile can push them to your phone.
+- For a scheduled workflow, failed-run emails go to the person who last
+  changed its `cron` line, or who last re-enabled the workflow, if their
+  settings (Settings → Notifications → Actions) allow it. If someone else
+  edits the schedule or turns the workflow back on, the emails go to them.
+
+While jove.run is down, every run comments on the issue and sends an email:
+one every 10 minutes. To stay quiet during planned maintenance, turn the
+workflow off and back on:
+
+```sh
+gh workflow disable uptime.yml
+gh workflow enable uptime.yml
+```
+
+To run the checks yourself:
+
+```sh
+make uptime                                     # check jove.run; never touches issues
+./deploy/check-uptime.sh --dry-run              # also print the gh commands it would run
+UPTIME_URL=https://jove.example.com make uptime # check another server
+gh workflow run uptime.yml                      # run the workflow now
+```
+
+systemd restarts jove (`Restart=on-failure`) and Caddy (`Restart=always`) if
+they crash, so the check mostly catches what a restart can't fix: the host or
+its network is down, the disk is full, the certificate isn't renewing or
+GitHub got disconnected. Caddy's restart setting arrived after jove.run was
+first set up and takes effect on the next `make deploy`.
+
+### Caveats
+
+- **GitHub turns the schedule off after 60 days of quiet.** In a public repo,
+  GitHub disables scheduled workflows when the repo has had no activity, such
+  as a push, for 60 days. Monitoring then stops silently: no runs, no issues,
+  no emails. A push resets the 60 days. To check and turn it back on (or use
+  "Enable workflow" on the workflow's page in the Actions tab):
+
+  ```sh
+  gh workflow list --all          # "disabled_inactivity" means it's off
+  gh workflow enable uptime.yml
+  ```
+
+- **Schedules are best effort.** GitHub can delay scheduled runs when Actions
+  is busy, especially at the start of each hour, and under heavy load it can
+  drop queued runs. This is why the workflow runs at :03, :13 and so on rather
+  than on the hour. Expect some gaps longer than 10 minutes: an outage shorter
+  than a gap can go unnoticed, and an alert can arrive 20 minutes or more
+  after the site went down.
+- **It relies on GitHub.** If GitHub Actions is down, nothing checks
+  jove.run. The checks run from GitHub's network, so a problem only some
+  networks see may not show up.
+- **Shorter certificates.** Caddy renews when about a third of a
+  certificate's life is left. If the certificates get much shorter, such as
+  Let's Encrypt's 6-day ones, set `UPTIME_CERT_DAYS` lower in the workflow's
+  `env` so healthy certificates don't raise alerts.
