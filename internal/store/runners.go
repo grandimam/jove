@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -72,6 +74,10 @@ func (s *Store) RegisterRunner(ctx context.Context, actor User, req api.Register
 	if len(req.Projects) > maxRunnerProjects {
 		return api.Runner{}, "", errorf(ErrInvalid, "a runner can serve at most %d projects", maxRunnerProjects)
 	}
+	settings, err := settingsFrom(req)
+	if err != nil {
+		return api.Runner{}, "", err
+	}
 	token, hash, err := newToken()
 	if err != nil {
 		return api.Runner{}, "", err
@@ -129,12 +135,12 @@ func (s *Store) RegisterRunner(ctx context.Context, actor User, req api.Register
 				return err
 			}
 		}
-		return nil
+		return saveSettings(ctx, tx, runnerID, settings)
 	})
 	if err != nil {
 		return api.Runner{}, "", err
 	}
-	runners, err := s.queryRunners(ctx, true, `r.id = ?`, runnerID)
+	runners, err := s.queryRunners(ctx, actor.ID, true, `r.id = ?`, runnerID)
 	if err != nil {
 		return api.Runner{}, "", err
 	}
@@ -199,22 +205,26 @@ func (s *Store) RunnerByToken(ctx context.Context, token string) (Runner, error)
 
 // ListRunners returns the actor's own runners.
 func (s *Store) ListRunners(ctx context.Context, actor User) ([]api.Runner, error) {
-	return s.queryRunners(ctx, true, `r.user_id = ?`, actor.ID)
+	return s.queryRunners(ctx, actor.ID, true, `r.user_id = ?`, actor.ID)
 }
 
 // ProjectRunners returns every runner serving a project: the pooled capacity.
-// It doesn't reveal which other projects those runners serve.
+// It doesn't reveal which other projects those runners serve, or other
+// people's caps.
 func (s *Store) ProjectRunners(ctx context.Context, actor User, owner, project string) ([]api.Runner, error) {
 	p, err := findProject(ctx, s.db, actor, owner, project)
 	if err != nil {
 		return nil, err
 	}
-	return s.queryRunners(ctx, false, `r.id IN (SELECT runner_id FROM runner_projects WHERE project_id = ?)`, p.id)
+	return s.queryRunners(ctx, actor.ID, false, `r.id IN (SELECT runner_id FROM runner_projects WHERE project_id = ?)`, p.id)
 }
 
-func (s *Store) queryRunners(ctx context.Context, withProjects bool, filter string, args ...any) ([]api.Runner, error) {
+// queryRunners lists runners as viewer sees them: everyone sees what a runner
+// takes and whether it's resting at a cap, only its owner sees the caps.
+func (s *Store) queryRunners(ctx context.Context, viewer int64, withProjects bool, filter string, args ...any) ([]api.Runner, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.id, u.handle || '/' || r.name, r.agent, r.created_at, r.last_seen_at, r.polling_since IS NOT NULL,
+		       r.user_id, r.tags, r.include_untagged, r.max_tasks_per_day, r.max_agent_minutes_per_day,
 		       COALESCE((
 		           SELECT po.handle || '/' || p.name || '#' || t.number
 		           FROM task_attempts a
@@ -232,13 +242,17 @@ func (s *Store) queryRunners(ctx context.Context, withProjects bool, filter stri
 	defer rows.Close()
 	runners := []api.Runner{}
 	var ids []int64
+	var lims []limits
 	now := s.now()
 	for rows.Next() {
 		var r api.Runner
-		var id, created int64
+		var id, created, owner int64
 		var seen sql.NullInt64
 		var polling bool
-		if err := rows.Scan(&id, &r.Name, &r.Agent, &created, &seen, &polling, &r.Current); err != nil {
+		var tags string
+		var lim limits
+		if err := rows.Scan(&id, &r.Name, &r.Agent, &created, &seen, &polling,
+			&owner, &tags, &r.IncludeUntagged, &lim.maxTasks, &lim.maxAgentMinutes, &r.Current); err != nil {
 			return nil, err
 		}
 		r.CreatedAt = msTime(created)
@@ -248,11 +262,28 @@ func (s *Store) queryRunners(ctx context.Context, withProjects bool, filter stri
 			r.LastSeenAt = &t
 			r.Online = r.Online || now.Sub(t) < s.onlineWindow
 		}
+		if err := json.Unmarshal([]byte(tags), &r.Tags); err != nil {
+			return nil, fmt.Errorf("runner %d: bad tags %q: %w", id, tags, err)
+		}
+		if owner == viewer {
+			r.MaxTasksPerDay, r.MaxAgentMinutesPerDay = lim.maxTasks, lim.maxAgentMinutes
+		}
 		runners = append(runners, r)
 		ids = append(ids, id)
+		lims = append(lims, lim)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	rows.Close()
+	for i, id := range ids {
+		c, err := capOf(ctx, s.db, id, lims[i], now)
+		if err != nil {
+			return nil, err
+		}
+		if c.capped() {
+			runners[i].CappedUntil, runners[i].CappedBy = &c.until, c.by
+		}
 	}
 	if !withProjects {
 		return runners, nil

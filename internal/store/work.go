@@ -14,25 +14,20 @@ import (
 const maxResultLen = 4000
 
 // ClaimTask hands the runner the next queued task it may run, or reports
-// false if there is none. Order: high priority first, then oldest first.
+// false if there is none. pickTask (scheduling.go) decides which task:
+// priority, turns between requesters, and the runner's tags and caps.
 //
-// The membership check is repeated here, not just at registration, so a
+// The membership check is repeated there, not just at registration, so a
 // runner stops getting a group's tasks as soon as its owner leaves the group.
 func (s *Store) ClaimTask(ctx context.Context, r Runner, lease time.Duration) (api.Claim, bool, error) {
 	var claim api.Claim
 	var taskID int64
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var projectID int64
-		err := tx.QueryRowContext(ctx, `
-			SELECT t.id, t.project_id
-			FROM tasks t
-			JOIN runner_projects rp ON rp.project_id = t.project_id AND rp.runner_id = ?
-			JOIN projects p ON p.id = t.project_id
-			LEFT JOIN memberships m ON m.group_id = p.owner_id AND m.user_id = ?
-			WHERE t.status = 'queued'
-			  AND (p.owner_id = ? OR m.role IN ('owner', 'maintainer', 'member', 'contributor'))
-			ORDER BY CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, t.id
-			LIMIT 1`, r.ID, r.UserID, r.UserID).Scan(&taskID, &projectID)
+		// SCHEDULING: the choice of task lives in pickTask (scheduling.go).
+		// It returns sql.ErrNoRows when nothing fits or the runner is capped.
+		var err error
+		taskID, projectID, err = pickTask(ctx, tx, r, s.now())
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

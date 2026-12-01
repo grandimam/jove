@@ -95,6 +95,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// SetClock replaces the store's clock, which decides timestamps, leases and
+// daily caps. Tests use it to move time along; set it before using the store.
+func (s *Store) SetClock(now func() time.Time) { s.now = now }
+
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    TEXT    PRIMARY KEY,
@@ -667,19 +671,9 @@ func normalizeTask(req api.CreateTaskRequest) (api.CreateTaskRequest, error) {
 	case len(req.Spec) > maxSpecLen:
 		return req, errorf(ErrInvalid, "spec is larger than %d KB", maxSpecLen>>10)
 	}
-	tags := []string{}
-	for _, tag := range req.Tags {
-		tag = strings.ToLower(strings.TrimSpace(tag))
-		if tag == "" || slices.Contains(tags, tag) {
-			continue
-		}
-		if err := naming.ValidateTag(tag); err != nil {
-			return req, errorf(ErrInvalid, "%v", err)
-		}
-		tags = append(tags, tag)
-	}
-	if len(tags) > maxTags {
-		return req, errorf(ErrInvalid, "a task can have at most %d tags", maxTags)
+	tags, err := normalizeTags(req.Tags, "task")
+	if err != nil {
+		return req, err
 	}
 	req.Tags = tags
 	if req.Priority == "" {
@@ -689,6 +683,26 @@ func normalizeTask(req api.CreateTaskRequest) (api.CreateTaskRequest, error) {
 		return req, errorf(ErrInvalid, "unknown priority %q (want one of %s)", req.Priority, strings.Join(api.Priorities, ", "))
 	}
 	return req, nil
+}
+
+// normalizeTags lowercases, trims and dedupes the tags of a task or runner
+// (what), and checks each one. The result is never nil.
+func normalizeTags(in []string, what string) ([]string, error) {
+	tags := []string{}
+	for _, tag := range in {
+		tag = strings.ToLower(strings.TrimSpace(tag))
+		if tag == "" || slices.Contains(tags, tag) {
+			continue
+		}
+		if err := naming.ValidateTag(tag); err != nil {
+			return nil, errorf(ErrInvalid, "%v", err)
+		}
+		tags = append(tags, tag)
+	}
+	if len(tags) > maxTags {
+		return nil, errorf(ErrInvalid, "a %s can have at most %d tags", what, maxTags)
+	}
+	return tags, nil
 }
 
 func validateRepoURL(u string) error {
