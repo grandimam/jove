@@ -8,3 +8,6 @@
 
 # Subagent worktrees
 /.claude/worktrees/
+/desktop/node_modules/
+/desktop/dist/
+/desktop/resources/

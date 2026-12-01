@@ -1,0 +1,51 @@
+{
+  "name": "jove-desktop",
+  "productName": "jove",
+  "version": "0.0.0",
+  "description": "jove on your desktop: the board in a window, and runners without a terminal",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "npm run build && electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dist": "npm run build && electron-builder"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "run.jove.desktop",
+    "productName": "jove",
+    "directories": {
+      "output": "../dist/desktop"
+    },
+    "files": [
+      "dist/**/*.js",
+      "assets/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/bin/${arch}/jove",
+        "to": "bin/jove"
+      }
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.developer-tools",
+      "icon": "assets/icon.png",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Development",
+      "icon": "assets/icon.png",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    }
+  }
+}

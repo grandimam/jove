@@ -353,6 +353,13 @@ another, then open http://localhost:5173. Vite proxies the API and reloads as
 you edit. `make release VERSION=v0.1.0` builds the archives the installer
 downloads.
 
+The desktop app (`desktop/`, Electron) is a thin layer over the same pieces:
+its window shows the web app the server serves, and its menu-bar icon starts
+and stops runners by running the `jove` it carries, so nobody keeps a
+terminal open. `make desktop-dev` opens it with `bin/jove` (set
+`JOVE_DESKTOP_SERVER=http://localhost:7070` to use a local server), and
+`make desktop` packages a DMG per Mac CPU in `dist/desktop`.
+
 <details>
 <summary><b>Repository layout</b></summary>
 

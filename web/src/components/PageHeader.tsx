@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils"
 export function PageHeader({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   const publicMode = usePublicMode()
   return (
-    <header className={cn("sticky z-20 h-12 shrink-0 border-b bg-background/95 backdrop-blur", publicMode ? "top-14" : "top-0")}>
+    <header data-slot="page-header" className={cn("sticky z-20 h-12 shrink-0 border-b bg-background/95 backdrop-blur", publicMode ? "top-14" : "top-0")}>
       <div className={cn("flex h-full items-center gap-2", publicMode ? SITE_COLUMN : "px-3")}>
         {!publicMode && (
           <>

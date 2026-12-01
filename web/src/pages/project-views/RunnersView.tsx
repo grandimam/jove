@@ -1,4 +1,5 @@
 import { Cpu, Plus } from "lucide-react"
+import { toast } from "sonner"
 import { usePageClass } from "@/components/mode"
 import { useState } from "react"
 import { Link } from "react-router"
@@ -8,6 +9,7 @@ import { Avatar } from "@/components/icons"
 import { EmptyState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { desktopError, getDesktop, localRunnerStatus, useLocalRunners, type LocalRunner } from "@/lib/desktop"
 import { capsLabel, restingFor, runnerState, sandboxLabel } from "@/lib/runners"
 import { ago } from "@/lib/time"
 import type { Runner } from "@/lib/types"
@@ -25,7 +27,7 @@ export function RunnersView() {
     <div className={pageClass}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold">Runners</h2>
+          <h2 className="text-lg font-semibold tracking-tight">Runners</h2>
           <p className="text-muted-foreground">
             Machines working on this project's tasks, each with its owner's own agent.
             {list.length > 0 && ` ${online} of ${list.length} online.`}
@@ -38,12 +40,14 @@ export function RunnersView() {
         )}
       </div>
 
+      <ThisComputer project={`${owner}/${project}`} />
+
       {list.length === 0 ? (
         <EmptyState icon={Cpu} title="No runners yet" action={canRun && <Button onClick={() => setAdding(true)}>Add a runner</Button>}>
           Tasks wait in the queue until someone starts a runner for this project.
         </EmptyState>
       ) : (
-        <div className="rounded-lg border">
+        <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
           <Table>
             <TableHeader>
               <TableRow className="text-xs">
@@ -112,6 +116,66 @@ export function RunnersView() {
       <AddRunnerDialog open={adding} onOpenChange={setAdding} project={`${owner}/${project}`} />
     </div>
   )
+}
+
+// ThisComputer lists the runners the desktop app runs for this project on
+// this computer, with what only it can do: stop them, or read their log.
+function ThisComputer({ project }: { project: string }) {
+  const local = useLocalRunners().filter((r) => r.project === project)
+  const desktop = getDesktop()
+  if (!desktop || local.length === 0) return null
+
+  const act = (what: string, fn: () => Promise<void>) => () =>
+    fn().catch((err) => toast.error(`Couldn't ${what}`, { description: desktopError(err) }))
+
+  return (
+    <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <div className="border-b px-4 py-2 text-xs font-medium text-muted-foreground">On this computer</div>
+      <ul className="divide-y">
+        {local.map((r) => (
+          <li key={r.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
+            <span className={cn("size-2 shrink-0 rounded-full", localDot(r))} />
+            <span className="font-medium">{r.name}</span>
+            <span className="text-muted-foreground">{r.agent}</span>
+            <span
+              title={localRunnerStatus(r)}
+              className={cn("min-w-0 flex-1 truncate", r.state === "failed" ? "text-destructive" : "text-muted-foreground")}
+            >
+              {localRunnerStatus(r)}
+            </span>
+            <span className="flex gap-1.5">
+              <Button size="sm" variant="ghost" onClick={act("open the log", () => desktop.showLog(r.project))}>
+                Log
+              </Button>
+              {r.state === "failed" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={act("start the runner", () => desktop.startRunner({ project: r.project, agent: r.agent, trustTasks: r.trustTasks }))}
+                >
+                  Start again
+                </Button>
+              )}
+              <Button size="sm" variant="outline" disabled={r.state === "stopping"} onClick={act("stop the runner", () => desktop.stopRunner(r.project))}>
+                {r.state === "failed" ? "Remove" : "Stop"}
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function localDot(r: LocalRunner): string {
+  switch (r.state) {
+    case "running":
+      return r.current ? "animate-pulse bg-running" : "bg-review"
+    case "failed":
+      return "bg-destructive"
+    default:
+      return "bg-muted-foreground/50"
+  }
 }
 
 // SandboxLabel says how the runner confines its agent to each task.

@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X jove.run/jove/internal/cli.Version=$(VERSION)
 export GOTOOLCHAIN := local
 
-.PHONY: build web web-deps test vet check run clean release
+.PHONY: build web web-deps test vet check run clean release desktop desktop-dev desktop-deps
 
 build: web
 	go build -ldflags "$(LDFLAGS)" -o bin/jove ./cmd/jove
@@ -20,12 +20,34 @@ test:
 vet:
 	go vet ./...
 
-check: vet web-deps
+check: vet web-deps desktop-deps
 	go test -race -count=1 ./...
 	cd web && npx tsc -b && npx vitest run
+	cd desktop && npx tsc -p tsconfig.json --noEmit && npx vitest run
 
 run: build
 	./bin/jove server
+
+# The desktop app (desktop/): the board in a window, and runners started
+# from the menu bar instead of a terminal.
+#   make desktop-dev   open it with the jove in bin/ (JOVE_DESKTOP_SERVER=http://localhost:7070 for a local server)
+#   make desktop       package it for macOS in dist/desktop: a DMG per CPU, each carrying a release build of jove
+desktop-deps:
+	@test -d desktop/node_modules || (cd desktop && npm ci --no-fund --no-audit)
+
+desktop-dev: build desktop-deps
+	cd desktop && npm run dev
+
+desktop: web desktop-deps
+	cd desktop && npx tsc -p tsconfig.json && npx vitest run
+	@for arch in arm64 amd64; do \
+		dir=$$(test $$arch = amd64 && echo x64 || echo $$arch); \
+		echo "building jove for darwin/$$arch"; \
+		GOOS=darwin GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
+			-ldflags "-s -w $(LDFLAGS) -X jove.run/jove/internal/cli.DefaultServer=https://jove.run" \
+			-o desktop/resources/bin/$$dir/jove ./cmd/jove || exit 1; \
+	done
+	cd desktop && npx electron-builder --mac --arm64 --x64 --publish never -c.extraMetadata.version=$(patsubst v%,%,$(VERSION))
 
 clean:
 	rm -rf bin dist internal/web/dist/app

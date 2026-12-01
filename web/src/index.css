@@ -185,3 +185,29 @@
   .reveal { opacity: 1; transform: none; transition: none; }
   .spin-slow { animation: none; }
 }
+
+/* The macOS desktop app hides the window's title bar. Its traffic lights sit
+   over the sidebar's top-left corner, so the sidebar starts below them, and
+   the tops of the window drag it: the sidebar's header, the page header, and
+   the strip above the page panel. Links and buttons in them stay clickable. */
+html[data-desktop="darwin"] [data-slot="sidebar-header"] {
+  padding-top: 2.5rem;
+}
+html[data-desktop="darwin"] :is([data-slot="sidebar-header"], [data-slot="page-header"]) {
+  -webkit-app-region: drag;
+}
+html[data-desktop="darwin"] :is([data-slot="sidebar-header"], [data-slot="page-header"]) :is(a, button, input, [role="button"], [role="menuitem"]) {
+  -webkit-app-region: no-drag;
+}
+html[data-desktop="darwin"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 0.5rem;
+  z-index: 60;
+  -webkit-app-region: drag;
+}
+/* With the sidebar collapsed to icons, the page header makes room for the lights. */
+html[data-desktop="darwin"] [data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] [data-slot="page-header"] > div {
+  padding-left: 5rem;
+}
