@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { MAX_COMMENT_LEN } from "@/lib/review"
@@ -27,6 +27,22 @@ export function CommentForm({
   className?: string
 }) {
   const [body, setBody] = useState(initial)
+  const form = useRef<HTMLFormElement>(null)
+
+  // The sheet closes on Escape, and it hears the key before React does, so
+  // listen earlier still: Escape in here cancels this form, not the sheet.
+  useEffect(() => {
+    if (!onCancel) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && form.current?.contains(e.target as Node)) {
+        e.preventDefault()
+        onCancel()
+      }
+    }
+    window.addEventListener("keydown", onKey, { capture: true })
+    return () => window.removeEventListener("keydown", onKey, { capture: true })
+  }, [onCancel])
+
   const text = body.trim()
   const length = [...text].length
   const over = length - MAX_COMMENT_LEN
@@ -39,6 +55,7 @@ export function CommentForm({
 
   return (
     <form
+      ref={form}
       className={cn("grid gap-2", className)}
       onSubmit={(e) => {
         e.preventDefault()
@@ -48,10 +65,6 @@ export function CommentForm({
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
           submit()
-        } else if (e.key === "Escape" && onCancel) {
-          e.preventDefault()
-          e.stopPropagation() // keep the sheet open
-          onCancel()
         }
       }}
     >
