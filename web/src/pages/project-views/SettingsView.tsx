@@ -116,8 +116,8 @@ function RepositorySection() {
           </form>
         ))}
       <p className="text-xs text-muted-foreground">
-        Runners never hold write access. When the sandbox lands, each task gets a read-only token for this repository
-        that lasts an hour, and jove opens the pull request.
+        For each task, the runner gets a read-only token for this repository that lasts about an hour, and works in a
+        fresh clone. jove opens the pull request; runners never get write access.
       </p>
     </Section>
   )
