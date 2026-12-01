@@ -35,6 +35,7 @@
         "to": "bin/jove"
       }
     ],
+    "afterPack": "scripts/adhoc-sign.js",
     "mac": {
       "target": "dmg",
       "category": "public.app-category.developer-tools",

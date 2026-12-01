@@ -133,6 +133,12 @@ curl -fsSL https://jove.run/install.sh | sh
 To update later, run `jove update`. It installs the latest release the same
 way, checksum included (`--version v0.2.0` picks one).
 
+On a Mac you can use the desktop app instead: the board in a window, and
+runners you start and stop from the menu bar, without a terminal. Download
+the DMG for your Mac from the [latest release](https://github.com/grandimam/jove/releases/latest).
+It isn't notarized yet, so the first time you open it, macOS asks you to
+allow it in System Settings → Privacy & Security → Open Anyway.
+
 The machine that runs a runner also needs a coding agent that's installed and
 signed in: `claude`, `codex` or `opencode`.
 
