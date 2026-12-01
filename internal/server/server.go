@@ -141,6 +141,7 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("GET /v1/projects/{owner}/{project}/tasks/{number}", s.getTask)
 	mux.HandleFunc("POST /v1/projects/{owner}/{project}/tasks/{number}/cancel", s.cancelTask)
 	mux.HandleFunc("POST /v1/projects/{owner}/{project}/tasks/{number}/retry", s.retryTask)
+	s.reviewRoutes(mux)
 	mux.HandleFunc("GET /v1/projects/{owner}/{project}/runners", s.projectRunners)
 	mux.HandleFunc("GET /v1/insights/{owner}", s.insights)
 	mux.HandleFunc("GET /v1/insights/{owner}/{project}", s.insights)
