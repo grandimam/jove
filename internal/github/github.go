@@ -582,6 +582,19 @@ func (c *Client) CreatePull(ctx context.Context, token, repo string, pr NewPullR
 	return out, c.api(ctx, http.MethodPost, "/repos/"+repo+"/pulls", token, pr, &out)
 }
 
+// ClosePull closes a pull request without merging it. GitHub refuses (422)
+// to close one that's already merged.
+func (c *Client) ClosePull(ctx context.Context, token, repo string, number int) error {
+	in := map[string]string{"state": "closed"}
+	return c.api(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), token, in, nil)
+}
+
+// Comment adds a comment to an issue or pull request.
+func (c *Client) Comment(ctx context.Context, token, repo string, number int, body string) error {
+	in := map[string]string{"body": body}
+	return c.api(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", repo, number), token, in, nil)
+}
+
 // OpenPull finds the open pull request from branch, if there is one.
 func (c *Client) OpenPull(ctx context.Context, token, repo, branch string) (*PullRequest, error) {
 	owner, _, _ := strings.Cut(repo, "/")
