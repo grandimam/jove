@@ -152,7 +152,7 @@ func TestTaskToPullRequest(t *testing.T) {
 	claim := e.claim()
 	repoID := e.gh.repoID(recipeRepo)
 	r := claim.Repo
-	if r == nil || r.FullName != recipeRepo || r.CloneURL != "https://github.com/weekend-org/recipe-app.git" || r.DefaultBranch != "main" ||
+	if r == nil || r.FullName != recipeRepo || r.CloneURL != e.cfg.GitHub.WebBase+"/weekend-org/recipe-app.git" || r.DefaultBranch != "main" ||
 		r.Token != "ghs_200_ro_"+itoa(repoID) || time.Until(r.ExpiresAt) < 50*time.Minute {
 		t.Fatalf("claim.Repo = %+v", r)
 	}

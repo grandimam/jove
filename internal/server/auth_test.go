@@ -68,6 +68,7 @@ func fakeGitHub(t *testing.T) (*httptest.Server, *fakeGH) {
 		})
 	})
 	fake := fakeRepos(t, mux)
+	mux.HandleFunc("/", fake.serveGit) // clones, for tests that host a real repository
 	gh := httptest.NewServer(mux)
 	t.Cleanup(gh.Close)
 	return gh, fake

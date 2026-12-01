@@ -61,7 +61,7 @@ func (s *Server) repoAccess(ctx context.Context, repo store.ProjectRepo) (*api.R
 		full = repo.FullName
 	}
 	return &api.RepoAccess{
-		FullName: full, CloneURL: "https://github.com/" + full + ".git", DefaultBranch: rp.DefaultBranch,
+		FullName: full, CloneURL: strings.TrimSuffix(s.gh.WebBase, "/") + "/" + full + ".git", DefaultBranch: rp.DefaultBranch,
 		Token: tok.Token, ExpiresAt: tok.ExpiresAt,
 	}, nil
 }

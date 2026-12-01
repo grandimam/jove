@@ -38,6 +38,9 @@ type fakeGH struct {
 	scoped []github.TokenScope // scoped token requests, in order
 	fails  map[string]*fakeFail
 	calls  map[string]int // requests per endpoint name
+
+	gitRoot string   // real bare repositories served over HTTP, as <root>/<owner>/<name>.git
+	gitAuth []string // the Authorization header of each git request
 }
 
 type fakeInst struct {
