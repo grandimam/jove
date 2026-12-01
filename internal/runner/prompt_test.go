@@ -36,3 +36,16 @@ func TestPromptCarriesReviewFeedback(t *testing.T) {
 		t.Errorf("feedback out of order:\n%s", got)
 	}
 }
+
+func TestClipDiff(t *testing.T) {
+	small := "diff --git a/x b/x\n+hello\n"
+	if got := clipDiff([]byte(small)); got != small {
+		t.Fatalf("small diff changed: %q", got)
+	}
+	line := strings.Repeat("+", 99) + "\n"
+	big := strings.Repeat(line, (api.MaxDiffBytes/len(line))*2)
+	got := clipDiff([]byte(big))
+	if len(got) <= api.MaxDiffBytes || len(got) > api.MaxDiffBytes+4<<10 || !strings.HasSuffix(got, "\n") || len(got)%len(line) != 0 {
+		t.Fatalf("clipped to %d bytes (limit %d); ends in a newline: %v", len(got), api.MaxDiffBytes, strings.HasSuffix(got, "\n"))
+	}
+}

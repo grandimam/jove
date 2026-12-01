@@ -152,8 +152,24 @@ func (w *workspace) collect(ctx context.Context, lim limits) (*collected, error)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't diff the agent's changes: %w", err)
 	}
-	res.changes = &api.Changes{BaseSHA: w.baseSHA, Files: files, Diff: string(diff)}
+	res.changes = &api.Changes{BaseSHA: w.baseSHA, Files: files, Diff: clipDiff(diff)}
 	return res, nil
+}
+
+// clipDiff keeps a big diff from crowding the files out of the request. The
+// server keeps only api.MaxDiffBytes of it for review (the pull request has
+// the rest), so anything much past that is cut at a line break. It keeps a
+// little over the limit so the server still sees, and says, that it's cut.
+func clipDiff(diff []byte) string {
+	limit := api.MaxDiffBytes + 4<<10
+	if len(diff) <= limit {
+		return string(diff)
+	}
+	cut := diff[:limit]
+	if i := bytes.LastIndexByte(cut, '\n'); i > 0 {
+		cut = cut[:i+1]
+	}
+	return string(cut)
 }
 
 // entry is one changed path, from `git diff --raw`.
