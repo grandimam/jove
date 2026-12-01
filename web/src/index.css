@@ -111,6 +111,9 @@
   --color-done: var(--done);
   --color-failed: var(--failed);
   --color-high: var(--high);
+  /* Diff lines borrow the state colours: green in, red out. */
+  --color-added: var(--review);
+  --color-removed: var(--failed);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);

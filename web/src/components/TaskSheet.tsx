@@ -2,7 +2,9 @@ import { ExternalLink, RotateCcw, XCircle } from "lucide-react"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { toast } from "sonner"
 import { StatusBadge, Tag } from "@/components/badges"
+import { DiffViewer } from "@/components/DiffViewer"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
+import { prLink, PullRequestBlock } from "@/components/pr"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -57,6 +59,10 @@ function TaskDetailView({ task, owner, project, readOnly }: { task: TaskDetail; 
   const retry = useTaskAction(owner, project, "retry")
   const canCancel = !readOnly && ["queued", "running", "review"].includes(task.status)
   const canRetry = !readOnly && (task.status === "failed" || task.status === "canceled")
+  // The pull request holds the latest successful attempt's changes, so that
+  // attempt's diff can point to it when it's too big to show here.
+  const prURL = prLink(task.pr)
+  const prAttempt = prURL ? task.attempt_log.findLast((a) => a.outcome === "succeeded")?.number : undefined
 
   return (
     <>
@@ -118,6 +124,8 @@ function TaskDetailView({ task, owner, project, readOnly }: { task: TaskDetail; 
       </SheetHeader>
 
       <div className="grid gap-7 px-4 py-5">
+        {task.pr && <PullRequestBlock pr={task.pr} />}
+
         <Section title="Spec">
           {task.spec ? (
             <Suspense fallback={<p className="whitespace-pre-wrap">{task.spec}</p>}>
@@ -132,7 +140,7 @@ function TaskDetailView({ task, owner, project, readOnly }: { task: TaskDetail; 
           <Section title={`Attempts · ${task.attempt_log.length}`}>
             <ol className="grid gap-2">
               {task.attempt_log.map((a) => (
-                <AttemptRow key={a.number} attempt={a} />
+                <AttemptRow key={a.number} attempt={a} fullDiffURL={a.number === prAttempt ? `${prURL}/files` : undefined} />
               ))}
             </ol>
           </Section>
@@ -192,7 +200,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-function AttemptRow({ attempt: a }: { attempt: Attempt }) {
+function AttemptRow({ attempt: a, fullDiffURL }: { attempt: Attempt; fullDiffURL?: string }) {
   const [now, setNow] = useState(() => new Date().toISOString())
   useEffect(() => {
     if (a.ended_at) return
@@ -200,7 +208,7 @@ function AttemptRow({ attempt: a }: { attempt: Attempt }) {
     return () => clearInterval(t)
   }, [a.ended_at])
   return (
-    <li className="rounded-md border px-3 py-2.5">
+    <li className="grid gap-2 rounded-md border px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="text-muted-foreground tabular-nums">#{a.number}</span>
         <Avatar name={a.runner} className="size-4 text-[9px]" />
@@ -210,18 +218,23 @@ function AttemptRow({ attempt: a }: { attempt: Attempt }) {
           {ago(a.started_at)} · {a.ended_at ? duration(a.started_at, a.ended_at) : `running ${duration(a.started_at, now)}`}
         </span>
       </div>
-      {a.pr_url && /^https?:\/\//.test(a.pr_url) ? (
+      {a.summary && (
+        <Suspense fallback={<p className="text-[13px] whitespace-pre-wrap wrap-anywhere">{a.summary}</p>}>
+          <Markdown className="min-w-0 text-[13px] wrap-anywhere">{a.summary}</Markdown>
+        </Suspense>
+      )}
+      {a.error && <p className="text-[13px] wrap-anywhere text-muted-foreground">{a.error}</p>}
+      {a.pr_url && /^https?:\/\//.test(a.pr_url) && (
         <a
           href={a.pr_url}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-2 inline-flex items-center gap-1 text-sm underline underline-offset-2"
+          className="inline-flex w-fit items-center gap-1 text-[13px] underline underline-offset-2"
         >
           Pull request <ExternalLink className="size-3" />
         </a>
-      ) : (
-        (a.error || a.summary) && <p className="mt-1.5 text-[13px] break-words text-muted-foreground">{a.error || a.summary}</p>
       )}
+      {a.diff && <DiffViewer diff={a.diff} fullURL={fullDiffURL} />}
     </li>
   )
 }
