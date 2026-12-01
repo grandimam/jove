@@ -5,10 +5,12 @@ else's instructions drive the member's coding agent, which has a shell. This
 document covers the threat model, what we evaluated and with what evidence,
 the design we chose, and exactly how the runner should use it.
 
-**Status.** `internal/sandbox` implements the first layer for macOS
-(Seatbelt) and Linux (bubblewrap), with an allowlisting network proxy. It is
-not wired into the runner yet; [How the runner should call it](#how-the-runner-should-call-it)
-is the plan for that.
+**Status: wired in.** `internal/sandbox` implements the first layer for
+macOS (Seatbelt) and Linux (bubblewrap), with an allowlisting network proxy,
+and the runner runs every task of a real agent in it.
+[How the runner calls it](#how-the-runner-calls-it) describes exactly what it
+does. Real agents have been run inside it only with `--version` and
+`--help`; a stub agent goes through the whole runner path in the tests.
 
 ## Threat model
 
@@ -260,79 +262,109 @@ Verified on this Mac and in Debian 12 containers (bubblewrap 0.8.0,
 kernel 6.10) as root and as an ordinary user. In an unprivileged container,
 bubblewrap can't mount `/proc`, and Detect reports that clearly.
 
-## How the runner should call it
+## How the runner calls it
 
-### Detecting, and what to do without a sandbox
+This is what `jove runner start` does. The code is in `internal/runner`
+(`sandbox.go`, `secrets.go`), `internal/runner/agents` (`sandboxed.go`,
+`login.go` and each agent's file) and `internal/cli/runner_sandbox.go`.
 
-Call `sandbox.Detect()` once at startup and report the result to the server
-with the runner's other details (`sandbox: seatbelt | bubblewrap | none`).
+### Detecting, and what happens without a sandbox
 
-- **With a sandbox,** run every task in it, the member's own tasks included.
-  It costs little, and one code path is easier to trust.
-- **Without one,** refuse tasks from public groups. Print why
-  (`bubblewrap isn't installed (install the bubblewrap package)`, or that user
-  namespaces are turned off) and keep serving the member's own tasks and the
-  private groups they chose. A member can override this only with an explicit
-  flag such as `jove runner start --unsafe-no-sandbox`, which prints a loud
-  warning on every task. The server should also stop assigning public-group
-  tasks to runners that report `none`, so an old or modified runner can't
-  receive them by accident.
+The runner calls `sandbox.Detect()` once at startup and reports the result
+when it registers (`api.RegisterRunnerRequest.Sandbox`: `seatbelt`,
+`bubblewrap` or `none`, plus `UnsafeNoSandbox`). The server stores both
+(migration `0011_runner_sandbox.sql`; runners that registered earlier count
+as `none`) and shows them in `jove runner list` and the web app's Runners
+view.
+
+- **With a sandbox,** every task of a real agent runs in it, the member's own
+  included. It costs little, and one code path is easier to trust.
+- **Without one,** the startup message says why (for example `bubblewrap
+  isn't installed (install the bubblewrap package)`), real agents keep their
+  restricted modes, and tasks from public groups are refused twice over:
+  `pickTask` gives a public group's tasks only to runners that report a
+  sandbox or `--unsafe-no-sandbox`, and the runner itself fails a claim whose
+  `api.Claim.Public` is set. The member's own tasks and private groups' work
+  as before.
+- **`--unsafe-no-sandbox`** lets a runner without a sandbox take public
+  groups' tasks anyway. It prints a boxed warning at startup and a warning on
+  every task. With a sandbox it changes nothing (and isn't reported).
+- **`--trust-tasks`** now matters only without a sandbox, where it still
+  switches the agent to its trusted mode (any command, as the member, with
+  the network). In the sandbox the agent may always run commands, so the
+  flag changes nothing there; the startup message says so.
 
 ### Per task
 
-1. **Make a task directory** with `os.MkdirTemp("", "jove-task-")` holding
-   `clone/` (the working directory) and `home/` (a scratch home, empty).
-   Keep `home` outside `clone` so nothing the agent leaves there lands in the
-   pull request.
-2. **Clone outside the sandbox** with the read-only token, then **remove the
-   token** from `.git/config` (or never write it there: pass it with
-   `git -c http.extraHeader=...`). Otherwise the agent can read it.
-3. **Build the Spec** from scratch; never pass the runner's own environment,
-   which may hold its jove token:
-   - `Dir: clone`, `WritablePaths: [home]`, `ProtectedPaths: [clone/.git]`
-     (the agent mustn't plant hooks or `core.fsmonitor` that the runner's
-     own git commands would run; jove opens the pull request, so the agent
-     never needs to commit. Tell it so in the prompt.)
-   - `Env`: `HOME=<home>`, `USER` and `LOGNAME` (the real user name),
-     `LANG`, `TERM=dumb`, `GIT_TERMINAL_PROMPT=0`, and a `PATH` with the
-     agent's directory and the system directories. The scratch `HOME` matters:
-     with the real home hidden, tools get "operation not permitted" on
-     dotfiles, and git treats that as fatal (`fatal: unable to access
-     '~/.gitconfig': Operation not permitted`). In an empty home the same
-     files are simply missing, which every tool handles.
-   - `ReadOnlyPaths`: the agent's program and anything it needs from the
-     real home (below). Resolve the agent with `exec.LookPath` and list both
-     the link and its target. Version-manager shims (nvm, asdf, mise,
-     vite-plus) keep their state under `HOME` and break with a scratch home;
-     put the real binaries on `PATH` instead.
-   - `AllowHosts`: the agent's hosts (below), plus registries if the
-     project allows them.
-   - `OnDenied`: log each refused host in the task's output, so a missing
-     host is easy to spot.
-4. **Run** with `sb.Run(ctx, spec, stdout, stderr)`, where `ctx` is the
-   task's context (cancelled on lease loss or cancellation).
-5. **Collect the changes without trusting the clone.** Run git with
-   `-c core.hooksPath=/dev/null -c core.fsmonitor=false`. Never follow
-   symlinks: send a symlink as a symlink, or reject one that points outside
-   the clone, or the runner itself would upload `~/.ssh/id_ed25519` for the
-   agent. Reject special files, cap sizes, and scan the diff for credential
-   material (see [Known gaps](#known-gaps-and-follow-ups)).
-6. **Delete the task directory.**
+1. **Make a task directory**, `<work root>/<owner-project-task-attempt>/`
+   holding `clone/` (the working directory) and `home/` (a scratch home,
+   empty, mode 0700). The work root (`$TMPDIR/jove`) is private to the
+   member, and it is added to the hidden paths so no other attempt's files
+   are visible. `home` is outside `clone`, so nothing the agent leaves there
+   lands in the pull request.
+2. **Clone outside the sandbox** with the read-only token. The token goes to
+   git as `http.extraHeader` through `GIT_CONFIG_COUNT`, so it is never in
+   `.git/config` or on a command line.
+3. **Build the Spec** from scratch (`agents.sandboxSpec`):
+   - `Dir: clone`, `WritablePaths: [home]`, `ProtectedPaths: [clone/.git]`,
+     `HiddenPaths: [work root]`. The prompt also tells the agent it's in a
+     sandbox, that `.git` is read-only, and that the network reaches only its
+     own API.
+   - `Env`: `HOME=<home>`, `USER` and `LOGNAME` (the member's user name),
+     `LANG` (the member's, or `en_US.UTF-8`/`C.UTF-8`), `TERM=dumb`,
+     `GIT_TERMINAL_PROMPT=0`, `SHELL` (the member's if the sandbox can run
+     it, else `/bin/bash`), and a `PATH` of the agent's directory, then the
+     member's own `PATH` without relative entries or anything under a hidden
+     path (version-manager shims don't work with a scratch home anyway), then
+     the system directories. Nothing else from the runner's environment,
+     which may hold its jove token, reaches the agent; the agent adds its own
+     variables (below).
+   - `ReadOnlyPaths`: the agent's program as found on `PATH`, the same link
+     with its directory resolved (Seatbelt sees the kernel's path, and the
+     link's directory may itself go through a link, as `/var` does on macOS),
+     its resolved target, and the agent's install root when the target is
+     inside it (`~/.local/share/claude`, `~/.codex/packages`, `~/.opencode`).
+     A program installed elsewhere under the home directory that needs more
+     than its own file (a Node script under nvm, say) won't start; put the
+     real binary on `PATH`.
+   - `AllowHosts`: the agent's hosts (below). No package registries yet.
+   - `OnDenied`: each refused host is logged once in the task's output
+     (`sandbox: blocked a connection to …`), so a missing host is easy to
+     spot.
+4. **Run** with the task's context, which is cancelled on lease loss or
+   cancellation. The agent's output is shown with its login strings and
+   anything credential-shaped replaced by `[redacted]`.
+5. **Put logins back** (below), then **collect the changes without trusting
+   the clone.** Every git command the runner runs sets
+   `core.hooksPath=/dev/null` and `core.fsmonitor=false`, after putting back
+   the clone's original `.git/config`. Symbolic links and special files are
+   handled by the collection code (`workspace.go`), not here.
+6. **Check for credentials before sending** (`secrets.go`). The changed
+   files, the diff and the summary are searched for the agent's login
+   strings (every token-like string in the login files the runner copied,
+   the token passed through, a refreshed login left in the scratch home), the
+   repository token, and credential-shaped strings: GitHub
+   (`ghp_ gho_ ghs_ ghu_ ghr_ github_pat_`), Anthropic (`sk-ant-`), OpenAI
+   (`sk-`, requiring the mix of digits and cases real keys have), AWS
+   (`AKIA`/`ASIA`), private key headers and jove's own tokens. A
+   credential-shaped string that was already in the file at the base commit
+   (a test fixture) doesn't count; on any other match the attempt fails with
+   a message naming the file, never the secret, and nothing is sent. Error
+   messages sent to the server are redacted the same way.
+7. **Delete the task directory**, unless `--keep-workdir`.
 
 ### Claude Code
 
 ```go
-spec.Command = []string{claudePath, "-p", prompt,
-    "--output-format", "stream-json", "--verbose",
-    "--permission-mode", "bypassPermissions", // the sandbox is the boundary
-    "--strict-mcp-config", "--no-session-persistence"}
-spec.ReadOnlyPaths = []string{"~/.local/bin/claude", "~/.local/share/claude"} // native installer; resolve, don't hard-code
-spec.AllowHosts = []string{"api.anthropic.com", "platform.claude.com"}         // API, OAuth refresh
+spec.Command = []string{claudePath, "--print", "--output-format", "stream-json", "--verbose",
+    "--strict-mcp-config", "--permission-mode", "bypassPermissions", // the sandbox is the boundary
+    "--no-session-persistence"} // the prompt on stdin
+spec.AllowHosts = []string{"api.anthropic.com", "platform.claude.com"} // API, OAuth refresh
 spec.Env = append(spec.Env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
 ```
 
-Don't set `CLAUDE_CONFIG_DIR`, and don't enable Claude Code's own sandbox
-(it can't nest). The scratch home means the member's settings, hooks, MCP
+`CLAUDE_CONFIG_DIR` stays unset and Claude Code's own sandbox stays off (it
+can't nest). The scratch home means the member's settings, hooks, MCP
 servers and `CLAUDE.md` aren't loaded and can't be modified.
 
 The login, by preference:
@@ -340,76 +372,92 @@ The login, by preference:
 1. **Token mode (recommended for public groups; required on Linux unless 3
    applies).** The member runs `claude setup-token` once and starts the
    runner with `CLAUDE_CODE_OAUTH_TOKEN` in its environment. The runner
-   passes it through in `Env` and never stores it. No Keychain access, no
-   refresh during tasks.
-2. **Keychain mode (macOS, no setup).** `AllowKeychain: true`, and symlink
-   `home/Library/Keychains` to `~/Library/Keychains`. The Security framework
-   finds the login keychain through `$HOME`, and without the link the item
-   isn't found. Verified: from inside the sandbox the item is found with the
-   link and not without it. Two costs:
-   - A refreshed login can't be saved. Writing to the Keychain from the
-     sandbox needs `~/Library/Keychains` writable, which would let a task
-     delete the login keychain, so it stays read-only. A dummy item proved
-     writes work only with that directory writable. Claude Code then falls back to
-     `home/.claude/.credentials.json`, which is deleted with the task; if the
-     refresh token was rotated, the member has to log in again. The runner
-     can copy that file back into the Keychain after the run (`security
-     add-generic-password -U -a $USER -s "Claude Code-credentials" -w ...`),
-     or the member can use token mode.
+   passes it through in `Env` and never stores it. `ANTHROPIC_API_KEY` is
+   passed through the same way if set. No Keychain access, no refresh during
+   tasks.
+2. **Keychain mode (macOS, no setup).** `AllowKeychain: true`, and
+   `home/Library/Keychains` links to `~/Library/Keychains`. The Security
+   framework finds the login keychain through `$HOME`; without the link the
+   item isn't found. Two costs:
+   - A refreshed login can't be saved to the Keychain from the sandbox
+     (writing would need `~/Library/Keychains` writable, which would let a
+     task delete it). Claude Code then falls back to
+     `home/.claude/.credentials.json`, which goes with the task. The runner
+     adds its strings to the secrets it scans for and says that the member
+     may have to sign in again, but **doesn't copy it into the Keychain**:
+     nothing in it shows it is still the member's account, and a task that
+     swapped in its own account would receive the member's later sessions.
    - The command can read Keychain items whose access list trusts
      `/usr/bin/security`. That includes Claude Code's own, and probably
      those of other command-line tools that store secrets through it (for
      example `gh`, through go-keyring). This is unverified; we deliberately
      didn't read another tool's secret.
-3. **Linux without a token.** Copy `~/.claude/.credentials.json` into
-   `home/.claude/` (mode 0600) before the run. After it, if the file changed
-   and still parses, copy it back atomically. Unverified.
+3. **Linux without a token.** `~/.claude/.credentials.json` is copied into
+   `home/.claude/` (mode 0600). After the run, if the copy changed, is still
+   JSON and differs only in `accessToken`, `refreshToken` and `expiresAt`, it
+   replaces the original atomically. Unverified with a real login.
 
 ### Codex
 
 ```go
 spec.Command = []string{codexPath, "exec",
     "--dangerously-bypass-approvals-and-sandbox", // its Seatbelt can't nest in ours
-    "--ephemeral", "--json", "--color", "never", "-C", clone, "-"} // prompt on stdin
-spec.ReadOnlyPaths = []string{"~/.local/bin/codex", "~/.codex/packages"} // standalone install; resolve
+    "--ephemeral", "--json", "--color", "never", "--cd", clone,
+    "--output-last-message", home + "/codex-last-message.txt", "-"} // prompt on stdin
 spec.Env = append(spec.Env, "CODEX_HOME="+home+"/.codex")
 spec.AllowHosts = []string{"chatgpt.com", "auth.openai.com", "api.openai.com"}
 ```
 
 `chatgpt.com` is the API for ChatGPT sign-in (`/backend-api/codex`),
 `auth.openai.com` refreshes it, and `api.openai.com` is for API-key users
-(from `strings` on the binary).
+(from `strings` on the binary). The final message is read back without
+following links and only from inside the scratch home, so a task can't point
+it at a file the agent can't read and have the runner send that as the
+summary.
 
-The login: copy `~/.codex/auth.json` to `home/.codex/auth.json` (mode 0600)
-before the run. After it, if the copy changed, check that it parses and that
-`tokens.account_id` is unchanged (so a task can't swap in another account),
-then atomically replace `~/.codex/auth.json`. A symlink instead of a copy
-would need `~/.codex` writable (see above). If the member set
-`cli_auth_credentials_store` to `keyring` or `auto`, use `AllowKeychain` and
-the Keychains link as for Claude Code (unverified).
+The login: `$CODEX_HOME/auth.json` (or `~/.codex/auth.json`) is copied to
+`home/.codex/auth.json` (mode 0600); `config.toml` isn't. After the run, if
+the copy changed, the runner reads it without following links (it must be a
+regular file really inside the scratch home), checks that it parses and that
+`tokens.account_id` and `OPENAI_API_KEY` are unchanged (so a task can't swap
+in another account), checks that the member's own file hasn't changed
+meanwhile, and replaces it atomically through a temporary file in the same
+directory. Anything else is refused and logged, never the values. Without an
+`auth.json` (`cli_auth_credentials_store` set to `keyring` or `auto`), macOS
+falls back to `AllowKeychain` and the Keychains link as for Claude Code
+(unverified); Linux says how to sign in with a file.
 
 ### opencode
 
 ```go
-spec.Command = []string{opencodePath, "run", "--format", "json", "--dir", clone,
-    "--auto", prompt} // --auto: approve what isn't denied; the sandbox is the boundary
-spec.ReadOnlyPaths = []string{"~/.opencode"} // installer location; resolve
-spec.AllowHosts = append(providerHosts, "models.dev")
+spec.Command = []string{opencodePath, "run", "--format", "json", "--agent", "build", "--dir", clone} // prompt on stdin
+spec.Env = append(spec.Env, "OPENCODE_DISABLE_PROJECT_CONFIG=1",
+    `OPENCODE_CONFIG_CONTENT={"permission":{…all "allow"…},"agent":{"build":{"permission":{…}}}}`)
+spec.AllowHosts = append([]string{"models.dev"}, providerHosts...)
 ```
 
-The login: copy `~/.local/share/opencode/auth.json` to
-`home/.local/share/opencode/auth.json` before the run, and copy it back
-if it changed (only OAuth providers change; API keys don't). The provider
-hosts depend on the member's providers: `opencode.ai` for opencode's own
-(this machine's `opencode-go`), `api.anthropic.com`, `api.openai.com`,
-`openrouter.ai` and so on. opencode may also install provider packages at
-run time, which would need `registry.npmjs.org`. That's unverified; don't
-give it a writable shared cache, since the member's unsandboxed opencode
-would load whatever a task left there.
+Instead of `--auto`, the runner keeps passing opencode's permissions in
+`OPENCODE_CONFIG_CONTENT`, set to allow the shell, the web and subagents,
+which is the shape the unsandboxed modes already use; the repository's own
+opencode config still isn't loaded.
+
+The login: `$XDG_DATA_HOME/opencode/auth.json` (or
+`~/.local/share/opencode/auth.json`) is copied to
+`home/.local/share/opencode/auth.json`, and copied back the same way as
+Codex's if the only changes are providers' `access`, `refresh` and `expires`
+(only OAuth providers change; a changed key, type or set of providers is
+refused). The provider hosts come from the logins in that file: `opencode.ai`
+for opencode's own (`opencode`, `opencode-go`), `api.anthropic.com`,
+`api.openai.com`, `openrouter.ai`, GitHub Copilot's hosts and a few more; a
+provider jove doesn't know is named at the start of the task, and its
+connections show up as blocked. opencode may also install provider packages
+at run time, which would need `registry.npmjs.org`. That's unverified and not
+allowed; don't give it a writable shared cache, since the member's
+unsandboxed opencode would load whatever a task left there.
 
 ### Package registries
 
-Off by default; a project setting can add them:
+Off; a project setting to add them is a follow-up:
 `registry.npmjs.org`; `pypi.org` and `files.pythonhosted.org`;
 `proxy.golang.org` and `sum.golang.org`; `crates.io`, `index.crates.io` and
 `static.crates.io`. Avoid `github.com` unless the project needs git
@@ -417,15 +465,20 @@ dependencies: with it, a task can push data to a repository of its own.
 
 ## Known gaps and follow-ups
 
-- **The agent's login can leak through the pull request.** The agent can read
-  its login, so a task can tell it to paste the login into a file. Before
-  sending the changes, the runner should scan the diff for the login's actual
-  strings (it can read the files it copied) and for token patterns
-  (`sk-ant-`, `sk-`, JWTs), and refuse to send on a match.
+- **A login can still leave in disguise.** The agent can read its login, so
+  a task can tell it to paste the login into a file. The runner refuses to
+  send the login's exact strings and credential-shaped strings, but not an
+  encoded or split copy (base64, reversed, one character per line). For
+  Claude Code in Keychain mode the runner never sees the token, so only the
+  `sk-ant-` shape protects it.
 - **Allowed hosts can carry data out.** Anything that accepts uploads works
   with the attacker's own credentials: `npm publish` to the registry, or a push
   if `github.com` is allowed. Keep the list short. The proxy can't inspect
-  HTTPS.
+  HTTPS. opencode's GitHub Copilot provider needs `api.github.com`.
+- **Other logins in the environment aren't passed in.** Only
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` are. A member whose Codex
+  or opencode uses an API key from an environment variable rather than its
+  login file can't use it in the sandbox yet.
 - **`trustd` runs outside the sandbox.** When the network is on, macOS fetches
   certificate-revocation and intermediate-certificate URLs on the command's
   behalf, a slow side channel. Go programs need `trustd` for TLS (verified),
@@ -436,15 +489,19 @@ dependencies: with it, a task can push data to a repository of its own.
   on cancel. It stays sandboxed, though, and loses the network when the proxy
   closes.
 - **`AllowLoopback` on macOS** reaches every service on the member's
-  loopback. Leave it off unless a project's tests need it.
+  loopback. The runner leaves it off.
 - **Linux: nested user namespaces are allowed inside.** bubblewrap 0.8 adds
   `--disable-userns`, which would shrink the kernel surface.
 - **Not verified:** a full prompt run of any agent inside the sandbox (that
   spends quota); only `--version`/`--help` were run inside it, plus the
-  Keychain checks. Also unverified: Linux with a real agent; Ubuntu 24.04 and
-  later, whose AppArmor restricts unprivileged user namespaces for programs
-  without a profile (bubblewrap needs one there; Detect reports the failure if
-  it's missing); Intel Macs; older macOS.
+  Keychain checks, and a stub agent (a shell script standing in for Claude
+  Code) goes through the whole runner path in `internal/runner`'s tests: it
+  edits the clone, can't read a decoy key in a fake home, write there or to
+  `.git/hooks`, or reach a server that isn't allowed, and its login doesn't
+  reach the changes or the output. Also unverified: Linux with a real agent;
+  Ubuntu 24.04 and later, whose AppArmor restricts unprivileged user
+  namespaces for programs without a profile (bubblewrap needs one there;
+  Detect reports the failure if it's missing); Intel Macs; older macOS.
 - **No resource limits** (CPU, memory, disk, time beyond the lease).
 - **`sandbox-exec` is deprecated.** If Apple removes it, Detect reports
   `ErrUnavailable` and public-group tasks stop, which fails safe. A

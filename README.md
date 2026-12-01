@@ -78,8 +78,11 @@ More in [docs/design.md](docs/design.md).
 - **Repositories through the jove GitHub App.** Link a group to a GitHub
   account or organization, then create or connect each project's repository.
 - **Real agents.** Runners work with Claude Code, Codex or opencode, in a fresh
-  clone of the repository made with a read-only token that lasts an hour. By
-  default the agent may only edit files; `--trust-tasks` lets it run commands.
+  clone of the repository made with a read-only token that lasts an hour.
+- **A sandbox per task.** On macOS and on Linux with bubblewrap, the agent runs
+  in a sandbox: it can run commands, but sees only its clone and an empty
+  home, and reaches only its own servers. Without one, it may only edit files
+  (`--trust-tasks` lets it run commands), and public groups' tasks go elsewhere.
 - **Pull requests.** jove commits the agent's changes on its own branch and
   opens the pull request; runners never get write access. Merging it marks the
   task done.
@@ -113,7 +116,7 @@ server. The script checks the download against the release's checksums.
 Sign in at [jove.run](https://jove.run) with GitHub, create a group, connect
 it to GitHub in its settings, and create a project with a repository. Queue
 some tasks, then put your machine to work on them with the agent you already
-use (installed and signed in on that machine; jove never sees its login):
+use (installed and signed in on that machine; its login never leaves it):
 
 ```sh
 jove login                                                  # approve in the browser
@@ -151,7 +154,7 @@ GitHub App and people can sign in. For local development without GitHub,
 | `jove task add <title>` | Queue a task (`--spec`, `--spec-file`, `--tag`, `--priority`) |
 | `jove task list` · `show` · `cancel` · `retry` | Inspect and manage tasks |
 | `jove board [owner/project]` | The board, in your terminal |
-| `jove runner start -p <owner/project> --agent <claude\|codex\|opencode>` | Work on tasks from this machine (`--trust-tasks`, `--tags`, `--max-tasks-per-day`, `--max-agent-time-per-day`) |
+| `jove runner start -p <owner/project> --agent <claude\|codex\|opencode>` | Work on tasks from this machine, in a sandbox where it has one (`--trust-tasks`, `--unsafe-no-sandbox`, `--tags`, `--max-tasks-per-day`, `--max-agent-time-per-day`) |
 | `jove runner list` | Your runners and what they're doing |
 | `jove task comment` · `approve` · `request-changes` | Review a task |
 | `jove group invite` · `members` · `role` · `remove` | Manage a group's people |
@@ -162,10 +165,12 @@ project and `--server` (or `$JOVE_SERVER`) picks the server. Tasks can be named
 
 ## Status
 
-Early and moving fast. Real agents and pull requests work end to end. The
-sandbox that confines an agent to its task is built (`internal/sandbox`,
-[design](docs/sandbox.md)) but not yet switched on in the runner, so for now
-run real agents only on tasks from people you trust.
+Early and moving fast. Real agents and pull requests work end to end, and the
+runner confines each task's agent in a sandbox (Seatbelt on macOS, bubblewrap
+on Linux; [design](docs/sandbox.md)). Runners without one don't get public
+groups' tasks. Agents have been checked inside the sandbox only with stand-ins
+and `--version`, not on real tasks yet, so watch a first task's output for
+hosts the sandbox blocked.
 
 ## Roadmap
 
@@ -176,7 +181,7 @@ run real agents only on tasks from people you trust.
 | · | Web app (React, shadcn/ui) with insights | ✅ |
 | 3 | GitHub sign-in, handles, `jove login`, primary owners, a one-line installer | ✅ |
 | · | Invites, roles, and public groups anyone can join and run tasks for | ✅ |
-| 4 | A sandbox per task: the agent sees only its clone, with an outbound allowlist | built; wiring into the runner next |
+| 4 | A sandbox per task: the agent sees only its clone, with an outbound allowlist | ✅ |
 | 5 | Real agents (Claude Code, Codex, opencode) and pull requests through the jove GitHub App | ✅ |
 | · | Review: comments, approve, request changes | ✅ |
 | 6 | Fair scheduling: turns between requesters, daily caps, tags | ✅ |
