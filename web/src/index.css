@@ -3,6 +3,19 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* The wordmark face: Audiowide (SIL OFL, see assets/fonts/OFL.txt), cut down
+   to the four glyphs of "jove" and renamed, as the license asks of modified
+   copies. It loads only where those letters are set in it. It has one weight,
+   so anything bolder would be faked. */
+@font-face {
+  font-family: "Jove Wordmark";
+  src: url("./assets/fonts/jove-wordmark.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+65, U+6A, U+6F, U+76;
+}
+
 /* Linear-flavoured palette: quiet neutrals, one indigo accent, and colour
    reserved for task state. */
 :root {
@@ -83,6 +96,7 @@
 
 @theme inline {
   --font-sans: "Inter", "Inter var", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-brand: "Jove Wordmark", ui-sans-serif, system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

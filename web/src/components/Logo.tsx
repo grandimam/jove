@@ -1,3 +1,12 @@
+import { cn } from "@/lib/utils"
+
+// The jove wordmark, set in the "Jove Wordmark" face (index.css). That font
+// carries only these four letters, in one weight, so it can only ever spell
+// "jove" and is never set bold.
+export function Wordmark({ className }: { className?: string }) {
+  return <span className={cn("font-brand font-normal tracking-[0.01em]", className)}>jove</span>
+}
+
 // The jove mark: a planet with its moons. Jove is Jupiter, and a group's
 // runners circle its work. Below ~24px the faint orbit ring can't be seen, so
 // `small` drops it and enlarges the moons instead.

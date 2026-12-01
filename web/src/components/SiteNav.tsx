@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { Link, useLocation } from "react-router"
-import { Logo } from "@/components/Logo"
+import { Logo, Wordmark } from "@/components/Logo"
 import { SITE_COLUMN } from "@/components/mode"
 import { Button } from "@/components/ui/button"
 import { useAuthStatus } from "@/lib/queries"
@@ -23,9 +23,9 @@ export function SiteNav({ className }: { className?: string }) {
   return (
     <header className={cn("sticky top-0 z-30 border-b bg-background/75 backdrop-blur-md", className)}>
       <Wrap className="flex h-14 items-center gap-7">
-        <Link to="/" className="flex items-center gap-2 text-[15px] font-semibold tracking-tight">
+        <Link to="/" className="flex items-center gap-2 text-[15px]">
           <Logo small className="size-6" />
-          jove
+          <Wordmark />
         </Link>
         <nav className="hidden items-center gap-6 text-[13px] text-muted-foreground md:flex">
           <Link to="/explore" className={item(pathname.startsWith("/explore"))}>

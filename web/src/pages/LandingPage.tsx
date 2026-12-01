@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { CopyCommand } from "@/components/CopyCommand"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
-import { Logo } from "@/components/Logo"
+import { Logo, Wordmark } from "@/components/Logo"
 import { REPO, SiteNav, Wrap } from "@/components/SiteNav"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -494,8 +494,8 @@ function Footer() {
   return (
     <footer className="border-t py-8">
       <Wrap className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-muted-foreground">
-        <span className="flex items-center gap-2 font-medium text-foreground">
-          <Logo small className="size-5" /> jove
+        <span className="flex items-center gap-2 text-foreground">
+          <Logo small className="size-5" /> <Wordmark />
         </span>
         <a href="/explore" className="hover:text-foreground">Explore</a>
         <a href={REPO} className="hover:text-foreground">GitHub</a>

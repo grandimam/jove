@@ -5,7 +5,7 @@ import { useState } from "react"
 import { Link, useLocation } from "react-router"
 import { AddRunnerDialog } from "@/components/AddRunnerDialog"
 import { Avatar, GroupMark } from "@/components/icons"
-import { Logo } from "@/components/Logo"
+import { Logo, Wordmark } from "@/components/Logo"
 import { NewGroupDialog } from "@/components/NewGroupDialog"
 import { NewProjectDialog } from "@/components/NewProjectDialog"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -57,7 +57,7 @@ export function AppSidebar() {
             <SidebarMenuButton asChild className="h-9 font-semibold">
               <Link to="/">
                 <span className="flex size-6 shrink-0 items-center justify-center"><Logo small className="size-6" /></span>
-                <span className="text-sm tracking-tight">jove</span>
+                <Wordmark className="text-sm" />
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

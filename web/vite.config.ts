@@ -17,5 +17,8 @@ export default defineConfig({
     // React, Radix and TanStack together are ~600 kB before gzip (~185 kB
     // after). Markdown is already split out; this isn't worth more chunks yet.
     chunkSizeWarningLimit: 800,
+    // Vite inlines small assets as data: URLs, but jove's CSP only loads
+    // fonts from 'self' (internal/web/web.go), so fonts stay files.
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
   },
 })
