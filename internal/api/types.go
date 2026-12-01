@@ -124,6 +124,9 @@ type Group struct {
 	// People is the first few members, owners first, for a glance at who's in it.
 	People []Member `json:"people"`
 	CreatedAt    time.Time `json:"created_at"`
+	// MaxQueuedPerRequester limits how many tasks one person may have queued
+	// at once in each of the group's projects; 0 means no limit.
+	MaxQueuedPerRequester int `json:"max_queued_per_requester"`
 }
 
 type Project struct {
@@ -246,12 +249,41 @@ type Runner struct {
 	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
 	Current    string     `json:"current,omitempty"` // task ref it's working on
 	CreatedAt  time.Time  `json:"created_at"`
+
+	// Tags limit the runner to tasks with at least one of them (and to
+	// untagged tasks, if IncludeUntagged). A runner without tags takes any task.
+	Tags            []string `json:"tags"`
+	IncludeUntagged bool     `json:"include_untagged"`
+	// The runner's daily caps over a rolling 24 hours; 0 means none. Only
+	// shown to the runner's owner.
+	MaxTasksPerDay        int `json:"max_tasks_per_day,omitempty"`
+	MaxAgentMinutesPerDay int `json:"max_agent_minutes_per_day,omitempty"`
+	// CappedUntil is set while the runner is at a daily cap: it gets no tasks
+	// until then. CappedBy says which cap (CapTasks or CapAgentTime).
+	CappedUntil *time.Time `json:"capped_until,omitempty"`
+	CappedBy    string     `json:"capped_by,omitempty"`
 }
+
+// The daily caps a runner can be at.
+const (
+	CapTasks     = "tasks"      // MaxTasksPerDay
+	CapAgentTime = "agent_time" // MaxAgentMinutesPerDay
+)
 
 type RegisterRunnerRequest struct {
 	Name     string   `json:"name"`
 	Agent    string   `json:"agent"`
 	Projects []string `json:"projects"` // "owner/name"
+
+	// Tags, if any, limit the runner to tasks with at least one of them.
+	Tags []string `json:"tags,omitempty"`
+	// IncludeUntagged says whether a runner with tags also takes tasks that
+	// have none. Unset means true: an untagged task needs nothing special.
+	IncludeUntagged *bool `json:"include_untagged,omitempty"`
+	// Daily caps over a rolling 24 hours, counted from the attempts this
+	// runner started; 0 means no cap.
+	MaxTasksPerDay        int `json:"max_tasks_per_day,omitempty"`
+	MaxAgentMinutesPerDay int `json:"max_agent_minutes_per_day,omitempty"`
 }
 
 type RegisterRunnerResponse struct {
@@ -405,6 +437,8 @@ type UpdateGroupRequest struct {
 	DisplayName *string `json:"display_name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Visibility  *string `json:"visibility,omitempty"` // "public" or "private"
+	// MaxQueuedPerRequester sets Group.MaxQueuedPerRequester; 0 removes the limit.
+	MaxQueuedPerRequester *int `json:"max_queued_per_requester,omitempty"`
 }
 
 // GroupCard is a public group as Explore lists it.
