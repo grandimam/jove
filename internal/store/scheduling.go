@@ -4,7 +4,8 @@ package store
 // none. The rules, in the order they apply:
 //
 //  1. Reach. Only tasks in projects the runner serves, in groups where its
-//     owner can still run tasks.
+//     owner can still run tasks. A public group's tasks go only to runners
+//     with a sandbox, or started with --unsafe-no-sandbox (sandbox.go).
 //  2. Tags. A runner with tags takes only tasks that share at least one of
 //     them, plus untagged tasks unless it opted out. A runner without tags
 //     takes any task.
@@ -63,6 +64,7 @@ func pickTask(ctx context.Context, tx *sql.Tx, r Runner, now time.Time) (taskID,
 		WHERE r.id = ?
 		  AND t.status = 'queued'
 		  AND (p.owner_id = r.user_id OR m.role IN ('owner', 'maintainer', 'member', 'contributor'))
+		  AND `+sandboxGate+`
 		  AND (json_array_length(r.tags) = 0
 		       OR (r.include_untagged AND json_array_length(t.tags) = 0)
 		       OR EXISTS (SELECT 1 FROM json_each(t.tags) tt JOIN json_each(r.tags) rt ON rt.value = tt.value))

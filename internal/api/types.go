@@ -308,12 +308,29 @@ type Runner struct {
 	// until then. CappedBy says which cap (CapTasks or CapAgentTime).
 	CappedUntil *time.Time `json:"capped_until,omitempty"`
 	CappedBy    string     `json:"capped_by,omitempty"`
+
+	// Sandbox is how the runner confines its agent to each task: SandboxNone,
+	// SandboxSeatbelt or SandboxBubblewrap. Runners that registered before
+	// runners reported it count as SandboxNone.
+	Sandbox string `json:"sandbox"`
+	// UnsafeNoSandbox is set when a runner without a sandbox was started
+	// with --unsafe-no-sandbox, so it takes public groups' tasks anyway.
+	UnsafeNoSandbox bool `json:"unsafe_no_sandbox,omitempty"`
 }
 
 // The daily caps a runner can be at.
 const (
 	CapTasks     = "tasks"      // MaxTasksPerDay
 	CapAgentTime = "agent_time" // MaxAgentMinutesPerDay
+)
+
+// How a runner confines its agent (Runner.Sandbox). A task in a public group
+// goes only to a runner with a sandbox, or to one started with
+// --unsafe-no-sandbox.
+const (
+	SandboxNone       = "none"       // the agent runs as the member, with only its own restrictions
+	SandboxSeatbelt   = "seatbelt"   // macOS sandbox-exec
+	SandboxBubblewrap = "bubblewrap" // Linux bwrap
 )
 
 type RegisterRunnerRequest struct {
@@ -330,6 +347,13 @@ type RegisterRunnerRequest struct {
 	// runner started; 0 means no cap.
 	MaxTasksPerDay        int `json:"max_tasks_per_day,omitempty"`
 	MaxAgentMinutesPerDay int `json:"max_agent_minutes_per_day,omitempty"`
+
+	// Sandbox is the runner's sandbox (SandboxNone, SandboxSeatbelt or
+	// SandboxBubblewrap). Empty means SandboxNone, as from an older runner.
+	Sandbox string `json:"sandbox,omitempty"`
+	// UnsafeNoSandbox says a runner without a sandbox should get public
+	// groups' tasks anyway. A runner with a sandbox leaves it unset.
+	UnsafeNoSandbox bool `json:"unsafe_no_sandbox,omitempty"`
 }
 
 type RegisterRunnerResponse struct {
@@ -424,6 +448,10 @@ type Claim struct {
 	// change requests made since then. Empty on a first attempt or when
 	// nobody requested changes. The agent should address it.
 	Feedback []TaskComment `json:"feedback,omitempty"`
+	// Public is set when the task's project belongs to a public group, where
+	// anyone who joins can write tasks. A runner without a sandbox refuses
+	// these unless it was started with --unsafe-no-sandbox.
+	Public bool `json:"public,omitempty"`
 }
 
 // RepoAccess lets a runner clone one repository: a token that can only read

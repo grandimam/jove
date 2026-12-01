@@ -78,6 +78,10 @@ func (s *Store) RegisterRunner(ctx context.Context, actor User, req api.Register
 	if err != nil {
 		return api.Runner{}, "", err
 	}
+	sandbox, err := sandboxFrom(req)
+	if err != nil {
+		return api.Runner{}, "", err
+	}
 	token, hash, err := newToken()
 	if err != nil {
 		return api.Runner{}, "", err
@@ -135,7 +139,10 @@ func (s *Store) RegisterRunner(ctx context.Context, actor User, req api.Register
 				return err
 			}
 		}
-		return saveSettings(ctx, tx, runnerID, settings)
+		if err := saveSettings(ctx, tx, runnerID, settings); err != nil {
+			return err
+		}
+		return saveSandbox(ctx, tx, runnerID, sandbox)
 	})
 	if err != nil {
 		return api.Runner{}, "", err
@@ -225,6 +232,7 @@ func (s *Store) queryRunners(ctx context.Context, viewer int64, withProjects boo
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.id, u.handle || '/' || r.name, r.agent, r.created_at, r.last_seen_at, r.polling_since IS NOT NULL,
 		       r.user_id, r.tags, r.include_untagged, r.max_tasks_per_day, r.max_agent_minutes_per_day,
+		       r.sandbox, r.unsafe_no_sandbox,
 		       COALESCE((
 		           SELECT po.handle || '/' || p.name || '#' || t.number
 		           FROM task_attempts a
@@ -252,7 +260,8 @@ func (s *Store) queryRunners(ctx context.Context, viewer int64, withProjects boo
 		var tags string
 		var lim limits
 		if err := rows.Scan(&id, &r.Name, &r.Agent, &created, &seen, &polling,
-			&owner, &tags, &r.IncludeUntagged, &lim.maxTasks, &lim.maxAgentMinutes, &r.Current); err != nil {
+			&owner, &tags, &r.IncludeUntagged, &lim.maxTasks, &lim.maxAgentMinutes,
+			&r.Sandbox, &r.UnsafeNoSandbox, &r.Current); err != nil {
 			return nil, err
 		}
 		r.CreatedAt = msTime(created)

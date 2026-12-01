@@ -54,6 +54,9 @@ func (s *Store) ClaimTask(ctx context.Context, r Runner, lease time.Duration) (C
 		if claim.Feedback, err = claimFeedback(ctx, tx, taskID, claim.Attempt); err != nil {
 			return err
 		}
+		if claim.Public, err = projectIsPublic(ctx, tx, projectID); err != nil {
+			return err
+		}
 		// The attempt records the project's repository as it is now, and hands
 		// it back, so the runner's access and the pull request match.
 		var repoID sql.NullInt64
