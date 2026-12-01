@@ -103,26 +103,22 @@ The copy holds real secrets, so delete it when you're done.
 
 ## Uptime monitoring
 
-`.github/workflows/uptime-check.yml` checks jove.run every 10 minutes from GitHub
-Actions, which costs nothing for a public repo. It runs
-`deploy/check-uptime.sh --issues`, which checks that:
+`.github/workflows/uptime-check.yml` checks the installation site at
+`https://jove.grandimam.dev` every 10 minutes. It runs
+`deploy/check-uptime.sh --issues` with `UPTIME_MODE=site`, checking that:
 
-- `/v1/health` answers 200 with `"status":"ok"` within 10 seconds (the run's
-  log records the version it reports);
-- `/` serves the web app's HTML;
-- `/v1/auth/status` says `"configured":true`, so people can still sign in
-  with GitHub;
-- the TLS certificate has more than 14 days left. Caddy renews about 30 days
-  ahead, so this means renewal is failing;
-- `/install.sh` is the install script, not the page the web app serves for
-  unknown paths;
-- `/v1/health` doesn't report the backups as `"stale"` or `"missing"` (see
-  [Backups](#backups)). It passes on `"ok"`, and on no `"backups"` field at
-  all, saying it's not reported: a server that keeps no backups beside its
-  database, or runs a version from before the field, doesn't fail it.
+- `/` serves the landing page's HTML;
+- the TLS certificate has more than 14 days left;
+- `/install.sh` serves the installer rather than an HTML fallback.
+
+The public site has no app API, hosted board or GitHub sign-in. To monitor a
+server you operate, set `UPTIME_MODE=server` and `UPTIME_URL` to its address.
+That mode also checks API health, GitHub configuration and backup freshness.
+The database and backup instructions above apply to application servers;
+static site releases contain no user data.
 
 A failed check is retried once, 30 seconds later, so a single blip doesn't
-count. If it still fails, the run opens an issue titled `jove.run is down`
+count. If it still fails, the run opens an issue titled `jove.grandimam.dev is down`
 with the label `uptime`, saying which checks failed, the errors, the time and
 a link to the run, or comments on that issue if it's already open. The run
 then fails, so GitHub sends its failed-run email. When all the checks pass
@@ -142,7 +138,7 @@ Who hears about it:
   settings (Settings → Notifications → Actions) allow it. If someone else
   edits the schedule or turns the workflow back on, the emails go to them.
 
-While jove.run is down, every run comments on the issue and sends an email:
+While the installation site is down, every run comments on the issue and sends an email:
 one every 10 minutes. To stay quiet during planned maintenance, turn the
 workflow off and back on:
 
@@ -154,17 +150,17 @@ gh workflow enable uptime-check.yml
 To run the checks yourself:
 
 ```sh
-make uptime                                     # check jove.run; never touches issues
+make uptime                                     # check the installation site; never touches issues
 ./deploy/check-uptime.sh --dry-run              # also print the gh commands it would run
-UPTIME_URL=https://jove.example.com make uptime # check another server
+UPTIME_MODE=server UPTIME_URL=https://jove.example.com make uptime # check another server
 gh workflow run uptime-check.yml                      # run the workflow now
 ```
 
 systemd restarts jove (`Restart=on-failure`) and Caddy (`Restart=always`) if
 they crash, so the check mostly catches what a restart can't fix: the host or
 its network is down, the disk is full, the certificate isn't renewing or
-GitHub got disconnected. Caddy's restart setting arrived after jove.run was
-first set up and takes effect on the next `make deploy`.
+GitHub got disconnected. Application-server deployment uses `make deploy-server`;
+the public static page uses `make deploy-site` (also the default `make deploy`).
 
 ### Caveats
 
@@ -186,7 +182,7 @@ first set up and takes effect on the next `make deploy`.
   than a gap can go unnoticed, and an alert can arrive 20 minutes or more
   after the site went down.
 - **It relies on GitHub.** If GitHub Actions is down, nothing checks
-  jove.run. The checks run from GitHub's network, so a problem only some
+  jove.grandimam.dev. The checks run from GitHub's network, so a problem only some
   networks see may not show up.
 - **Shorter certificates.** Caddy renews when about a third of a
   certificate's life is left. If the certificates get much shorter, such as

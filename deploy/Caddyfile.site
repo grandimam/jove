@@ -10,8 +10,7 @@ jove.grandimam.dev {
 	file_server
 }
 
-# Keep the existing server reachable while its retirement is being decided.
+# The former hosted address now leads only to the installation site.
 jove.run {
-	encode gzip
-	reverse_proxy 127.0.0.1:7070
+	redir https://jove.grandimam.dev{uri} 308
 }

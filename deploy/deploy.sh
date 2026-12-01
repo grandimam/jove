@@ -12,10 +12,8 @@ ssh_opts=(-o BatchMode=yes)
 cd "$(dirname "$0")/.."
 # The public URL comes from the Caddyfile's site address unless overridden.
 JOVE_PUBLIC_URL="${JOVE_PUBLIC_URL:-https://$(awk '$2 == "{" && $1 !~ /^#/ { print $1; exit }' deploy/Caddyfile)}"
-# The product's landing page is for jove.run itself; self-hosted servers skip it.
-if [ -z "${JOVE_LANDING:-}" ]; then
-	case "$JOVE_PUBLIC_URL" in https://jove.run) JOVE_LANDING=true ;; *) JOVE_LANDING=false ;; esac
-fi
+# The public landing page is deployed separately with deploy-site.sh.
+JOVE_LANDING="${JOVE_LANDING:-false}"
 version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 echo "building the web UI"
 make web >/dev/null

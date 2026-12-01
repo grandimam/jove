@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Checks that jove.run is up: the API answers, the web app and the install
-# script are served, GitHub sign-in is still connected, the TLS certificate
-# isn't about to expire and the daily backups are keeping up. A failed check
+# Checks the public installation site and its TLS certificate. Set
+# UPTIME_MODE=server to check a self-hosted application's API, sign-in and
+# backups too. A failed check
 # is retried once after a pause, so a single blip doesn't count as an outage.
 #
 #   make uptime                          check and print the results
@@ -13,7 +13,8 @@
 # retry and 2 when the alert issue couldn't be updated.
 #
 # Settings, from the environment:
-#   UPTIME_URL          the site to check (https://jove.run)
+#   UPTIME_URL          the site to check (https://jove.grandimam.dev)
+#   UPTIME_MODE         site (default), or server for a self-hosted app
 #   UPTIME_TIMEOUT      seconds each request may take (10)
 #   UPTIME_RETRY_DELAY  seconds to wait before retrying failed checks (30)
 #   UPTIME_CERT_DAYS    fail when the certificate expires within this many days (14)
@@ -23,7 +24,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-base=${UPTIME_URL:-https://jove.run}
+base=${UPTIME_URL:-https://jove.grandimam.dev}
 base=${base%/}
 timeout=${UPTIME_TIMEOUT:-10}
 retry_delay=${UPTIME_RETRY_DELAY:-30}
@@ -192,6 +193,11 @@ check_backups() {
 
 names=(health home auth tls install backups)
 titles=("API health" "home page" "GitHub sign-in" "TLS certificate" "install.sh" "backups")
+case "${UPTIME_MODE:-site}" in
+site) names=(home tls install); titles=("home page" "TLS certificate" "install.sh") ;;
+server) ;;
+*) echo 'UPTIME_MODE must be site or server' >&2; exit 2 ;;
+esac
 status=()
 details=()
 version=""

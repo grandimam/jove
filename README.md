@@ -355,7 +355,9 @@ make site                   # from the repository root: build dist/site
 JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-site
 ```
 
-`deploy/Caddyfile.site` serves static files at `jove.grandimam.dev`. Deployment
+`deploy/Caddyfile.site` serves static files at `jove.grandimam.dev` and redirects
+`jove.run` there with HTTP 308, preserving paths and query strings. There is no
+public route to the former hosted app. Deployment
 switches the release symlink and reloads Caddy, with rollback if the HTTPS
 check fails. It does not modify the application database or credentials.
 `make deploy` and `make deploy-site` publish the installation page. Use
