@@ -212,11 +212,14 @@ what the profile means. Then:
   writable directory be renamed or removed, which would otherwise move the
   protected contents to an unprotected path. A test shows that attack
   succeeds without the parent rule.
-- **Network:** only the proxy's port, plus `trustd` for certificate checks
-  when the network is on. `AllowLoopback` adds every loopback port. Unix
-  sockets only inside the writable directories.
-- **Keychain** (`AllowKeychain`): read access to `~/Library/Keychains` and
-  the `com.apple.SecurityServer` service.
+- **Network:** only the proxy's port, plus `trustd` and
+  `com.apple.SecurityServer` for certificate checks when the network is on.
+  `AllowLoopback` adds every loopback port. Unix sockets only inside the
+  writable directories.
+- **Keychain** (`AllowKeychain`): read access to `~/Library/Keychains`. With
+  the network on but without this, `SecurityServer` is reachable but the
+  login keychain isn't: `security dump-keychain` on it returns nothing and
+  item lookups fail (checked).
 - **Everything else is denied**, which includes Apple events, LaunchServices
   (`open`), the clipboard, other processes, setuid programs and the terminal.
   The command also runs in its own session, so it has no `/dev/tty`.
@@ -482,7 +485,9 @@ dependencies: with it, a task can push data to a repository of its own.
 - **`trustd` runs outside the sandbox.** When the network is on, macOS fetches
   certificate-revocation and intermediate-certificate URLs on the command's
   behalf, a slow side channel. Go programs need `trustd` for TLS (verified),
-  and so probably does Codex, which links `Security.framework`. Claude Code and
+  and Codex needs `trustd` and `com.apple.SecurityServer`: without the latter
+  every request it makes fails with "error sending request", which surfaces as
+  "workspace routing discovery failed" (verified with codex-cli 0.172.0). Claude Code and
   opencode are Bun programs that don't link it (`otool -L`), so a later option
   could leave `trustd` out for them.
 - **macOS has no PID namespace.** A process that daemonizes escapes the kill

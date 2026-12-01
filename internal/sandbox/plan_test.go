@@ -98,7 +98,7 @@ func TestSeatbeltProfileKeepsPathsOutOfTheText(t *testing.T) {
 			t.Errorf("profile lacks %s", want)
 		}
 	}
-	if strings.Contains(profile, "SecurityServer") {
+	if strings.Contains(profile, "KEYCHAINS") || strings.Contains(profile, "AppleDatabaseChanged") {
 		t.Error("the keychain is reachable without AllowKeychain")
 	}
 	// Protected paths must come after the rules that make things writable,
@@ -122,7 +122,7 @@ func TestSeatbeltProfileProtectsParentsOfProtectedPaths(t *testing.T) {
 
 func TestSeatbeltProfileWithoutNetwork(t *testing.T) {
 	profile, _ := seatbeltProfile(testPlan(t), seatbeltOptions{})
-	if strings.Contains(profile, "remote ip") || strings.Contains(profile, "trustd") {
+	if strings.Contains(profile, "remote ip") || strings.Contains(profile, "trustd") || strings.Contains(profile, "SecurityServer") {
 		t.Errorf("a profile without network allows some:\n%s", profile)
 	}
 }

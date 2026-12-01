@@ -30,8 +30,10 @@ func seatbeltProfile(p *plan, opt seatbeltOptions) (profile string, params []str
 	b.line(seatbeltBase)
 
 	if opt.proxyPort != 0 {
-		b.line("; Certificate checks for TLS. Only needed with network access.")
-		b.line(`(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.ocspd") (global-name "com.apple.SystemConfiguration.configd"))`)
+		b.line("; Certificate checks for TLS. Only needed with network access. Security.framework")
+		b.line("; asks com.apple.SecurityServer for the system's trust anchors (Codex fails every")
+		b.line("; request without it); the keychain files themselves stay hidden unless allowed below.")
+		b.line(`(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.ocspd") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SecurityServer"))`)
 	}
 
 	b.line("\n; Reading: everything except the hidden directories, which are reopened only where allowed.")
