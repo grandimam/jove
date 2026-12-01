@@ -5,6 +5,9 @@ import { StatusBadge, Tag } from "@/components/badges"
 import { DiffViewer } from "@/components/DiffViewer"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
 import { prLink, PullRequestBlock } from "@/components/pr"
+import { ReviewActions } from "@/components/ReviewActions"
+import { TaskComments } from "@/components/TaskComments"
+import { REVIEW_EVENT_TEXT } from "@/lib/review"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -124,6 +127,7 @@ function TaskDetailView({ task, owner, project, readOnly }: { task: TaskDetail; 
       </SheetHeader>
 
       <div className="grid gap-7 px-4 py-5">
+        <ReviewActions task={task} owner={owner} project={project} />
         {task.pr && <PullRequestBlock pr={task.pr} />}
 
         <Section title="Spec">
@@ -164,6 +168,8 @@ function TaskDetailView({ task, owner, project, readOnly }: { task: TaskDetail; 
           </ol>
         </Section>
 
+        <TaskComments task={task} owner={owner} project={project} />
+
         <p className="text-xs text-muted-foreground">
           Created by {task.created_by} {ago(task.created_at)}
         </p>
@@ -181,6 +187,7 @@ const EVENT_TEXT: Record<string, string> = {
   "task.expired": "stopped responding; it went back to the queue",
   "task.canceled": "canceled it",
   "task.retried": "queued it again",
+  ...REVIEW_EVENT_TEXT,
 }
 
 function describe(kind: string) {
