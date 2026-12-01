@@ -32,6 +32,11 @@ func runnerStartCmd(g *globals) *cobra.Command {
 		fakeDuration time.Duration
 		fakeFailRate float64
 		maxTasks     int
+		// Scheduling: what this runner takes and its daily caps.
+		tags            []string
+		includeUntagged bool
+		maxTasksPerDay  int
+		maxAgentTime    time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -71,7 +76,9 @@ Starting a runner with the same name again replaces the old one.`,
 			}()
 
 			c := g.client()
-			reg, err := c.RegisterRunner(ctx, api.RegisterRunnerRequest{Name: name, Agent: a.Name(), Projects: projects})
+			reg, err := c.RegisterRunner(ctx, api.RegisterRunnerRequest{Name: name, Agent: a.Name(), Projects: projects,
+				Tags: tags, IncludeUntagged: &includeUntagged, MaxTasksPerDay: maxTasksPerDay,
+				MaxAgentMinutesPerDay: int((maxAgentTime + time.Minute - 1) / time.Minute)})
 			if err != nil {
 				return err
 			}
@@ -98,6 +105,10 @@ Starting a runner with the same name again replaces the old one.`,
 	cmd.Flags().DurationVar(&fakeDuration, "fake-duration", 10*time.Second, "how long the fake agent takes per task")
 	cmd.Flags().Float64Var(&fakeFailRate, "fake-fail-rate", 0, "chance (0-1) that the fake agent fails a task")
 	cmd.Flags().IntVar(&maxTasks, "max-tasks", 0, "stop after this many tasks (0 = keep going)")
+	cmd.Flags().StringSliceVar(&tags, "tags", nil, "only take tasks with one of these tags, e.g. frontend,go (default: any task)")
+	cmd.Flags().BoolVar(&includeUntagged, "include-untagged", true, "with --tags, also take tasks that have no tags")
+	cmd.Flags().IntVar(&maxTasksPerDay, "max-tasks-per-day", 0, "take at most this many tasks in any 24 hours (0 = no cap)")
+	cmd.Flags().DurationVar(&maxAgentTime, "max-agent-time-per-day", 0, "stop taking tasks once the agent has worked this long in the last 24 hours, e.g. 3h (0 = no cap)")
 	return cmd
 }
 
