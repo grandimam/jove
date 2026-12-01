@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -67,6 +68,9 @@ type Server struct {
 	setupSessions map[string]time.Time // setup cookie → expiry
 	setupStates   map[string]time.Time // manifest state → expiry
 
+	publishWake    chan struct{} // a completion left a pull request to open
+	publishBackoff time.Duration // first wait between tries at opening one
+
 	stopOnce sync.Once
 	stopping chan struct{} // closed by Stop; ends held polls
 }
@@ -93,6 +97,7 @@ func New(cfg Config) *Server {
 	s := &Server{
 		cfg: cfg, store: cfg.Store, log: cfg.Log, gh: cfg.GitHub,
 		setupSessions: map[string]time.Time{}, setupStates: map[string]time.Time{},
+		publishWake: make(chan struct{}, 1), publishBackoff: 2 * time.Second,
 		stopping: make(chan struct{}),
 	}
 	mux := http.NewServeMux()
@@ -173,12 +178,20 @@ func New(cfg Config) *Server {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
 
-// Run expires the leases of runners that stopped heartbeating, until ctx is
-// done.
+// Run does the server's background work until ctx is done: it expires the
+// leases of runners that stopped heartbeating, and opens the pull requests
+// completed tasks are waiting on (starting with any a restart interrupted).
+// It returns once both have stopped.
 func (s *Server) Run(ctx context.Context) {
 	if err := s.store.ClearPolling(ctx); err != nil {
 		s.log.Error("clearing stale polls", "err", err)
 	}
+	published := make(chan struct{})
+	go func() {
+		defer close(published)
+		s.publishLoop(ctx)
+	}()
+	defer func() { <-published }()
 	every := min(max(s.cfg.Lease/4, 50*time.Millisecond), 5*time.Second)
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -439,7 +452,19 @@ func (s *Server) nextTask(w http.ResponseWriter, r *http.Request, runner store.R
 				s.giveBack(runner, claim.AttemptID)
 				return
 			}
-			s.reply(w, http.StatusOK, claim)
+			if claim.Repo != nil {
+				access, err := s.repoAccess(r.Context(), *claim.Repo)
+				if err != nil {
+					if s.claimFailed(runner, claim, err) {
+						continue // that task failed; look for another
+					}
+					s.replyError(w, http.StatusServiceUnavailable, "github",
+						"jove couldn't get access to "+claim.Repo.FullName+" from GitHub just now; try again shortly")
+					return
+				}
+				claim.Claim.Repo = access
+			}
+			s.reply(w, http.StatusOK, claim.Claim)
 			return
 		}
 		// A runner at a daily cap gets nothing until the cap lifts. Nothing
@@ -509,10 +534,15 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, runner store.
 func (s *Server) done(w http.ResponseWriter, r *http.Request, runner store.Runner) {
 	id, ok := s.attemptID(w, r)
 	var req api.CompleteRequest
-	if !ok || !s.decode(w, r, &req) {
+	// Changes carry whole files, so completions may be far larger than
+	// anything else.
+	if !ok || !s.decodeUpTo(w, r, &req, api.MaxCompleteBytes) {
 		return
 	}
 	t, err := s.store.CompleteAttempt(r.Context(), runner, id, req)
+	if err == nil && t.PR != nil && t.PR.State == api.PROpening {
+		s.wakePublisher()
+	}
 	s.respond(w, r, http.StatusOK, t, err)
 }
 
@@ -558,8 +588,19 @@ func (s *Server) taskNumber(w http.ResponseWriter, r *http.Request) (int64, bool
 }
 
 func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	return s.decodeUpTo(w, r, v, maxBodyBytes)
+}
+
+// decodeUpTo reads a JSON body of at most limit bytes into v.
+func (s *Server) decodeUpTo(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			s.replyError(w, http.StatusRequestEntityTooLarge, api.CodeInvalid,
+				fmt.Sprintf("the request is larger than the %d MB jove accepts here", limit>>20))
+			return false
+		}
 		s.replyError(w, http.StatusBadRequest, api.CodeBadRequest, "request body must be valid JSON: "+err.Error())
 		return false
 	}

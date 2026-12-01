@@ -62,6 +62,13 @@ func (s *Server) installationToken(ctx context.Context, id int64) (string, error
 	return token, nil
 }
 
+// forgetInstallationToken drops a cached token GitHub stopped accepting.
+func (s *Server) forgetInstallationToken(id int64) {
+	s.ghTokens.mu.Lock()
+	delete(s.ghTokens.tokens, id)
+	s.ghTokens.mu.Unlock()
+}
+
 // userGitHubToken returns the person's GitHub token, refreshing it first if
 // it's about to expire. It also returns their GitHub login.
 func (s *Server) userGitHubToken(ctx context.Context, u store.User) (string, string, error) {
@@ -327,8 +334,13 @@ func (s *Server) githubFail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// handleWebhook keeps installations current from GitHub's events.
+// handleWebhook keeps installations current from GitHub's events, and
+// follows the pull requests jove opened.
 func (s *Server) handleWebhook(ctx context.Context, event string, body []byte) {
+	if event == "pull_request" {
+		s.pullRequestEvent(ctx, body)
+		return
+	}
 	var payload struct {
 		Action       string              `json:"action"`
 		Installation github.Installation `json:"installation"`
@@ -347,5 +359,48 @@ func (s *Server) handleWebhook(ctx context.Context, event string, body []byte) {
 	}
 	if err != nil {
 		s.log.Error("applying webhook", "event", event, "err", err)
+	}
+}
+
+// pullRequestEvent moves a task along when its pull request is merged,
+// closed without merging, or reopened. Pull requests are matched by
+// repository and number, so ones jove didn't open are ignored.
+func (s *Server) pullRequestEvent(ctx context.Context, body []byte) {
+	var p struct {
+		Action      string `json:"action"`
+		PullRequest struct {
+			Number int  `json:"number"`
+			Merged bool `json:"merged"`
+		} `json:"pull_request"`
+		Repository struct {
+			ID       int64  `json:"id"`
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+		Sender struct {
+			ID int64 `json:"id"`
+		} `json:"sender"`
+	}
+	if err := json.Unmarshal(body, &p); err != nil || p.Repository.ID == 0 || p.PullRequest.Number == 0 {
+		return
+	}
+	var state string
+	switch {
+	case p.Action == "closed" && p.PullRequest.Merged:
+		state = api.PRMerged
+	case p.Action == "closed":
+		state = api.PRClosed
+	case p.Action == "reopened":
+		state = api.PROpen
+	default:
+		return
+	}
+	ours, err := s.store.ApplyPRChange(ctx, store.PRChange{
+		RepoID: p.Repository.ID, Number: p.PullRequest.Number, State: state, SenderGitHubID: p.Sender.ID,
+	})
+	switch {
+	case err != nil:
+		s.log.Error("applying a pull request webhook", "repo", p.Repository.FullName, "number", p.PullRequest.Number, "err", err)
+	case ours:
+		s.log.Info("pull request "+state, "repo", p.Repository.FullName, "number", p.PullRequest.Number)
 	}
 }
