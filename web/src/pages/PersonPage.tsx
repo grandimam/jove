@@ -36,7 +36,7 @@ export function PersonPage({ handle }: { handle: string }) {
         <div className="flex items-center gap-4">
           <PersonAvatar person={p} className="size-16 text-2xl" />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-semibold tracking-tight">{p.display_name || p.handle}</h1>
+            <h1 className="truncate text-[clamp(1.5rem,2.6vw,2rem)] leading-tight font-semibold tracking-[-0.03em]">{p.display_name || p.handle}</h1>
             <div className="text-muted-foreground">
               {p.handle}
               {p.github_login && (
@@ -57,7 +57,7 @@ export function PersonPage({ handle }: { handle: string }) {
           </div>
         </div>
 
-        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-xs sm:grid-cols-4">
           <Stat label="Tasks done">{pr.completed}</Stat>
           <Stat label="Pull requests merged">{pr.prs_merged}</Stat>
           <Stat label={pr.groups.length === 1 ? "Group" : "Groups"}>{pr.groups.length}</Stat>
@@ -70,7 +70,7 @@ export function PersonPage({ handle }: { handle: string }) {
           {pr.projects.length === 0 ? (
             <Empty>{isMe ? "Work your runners finish shows up here." : "No work you can see yet."}</Empty>
           ) : (
-            <div className="divide-y overflow-hidden rounded-lg border bg-card">
+            <div className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
               {pr.projects.map((x) => (
                 <Link key={x.project} to={`/${x.project}`} className="flex h-12 items-center gap-3 px-4 text-[13px] hover:bg-accent/50">
                   <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
@@ -87,7 +87,7 @@ export function PersonPage({ handle }: { handle: string }) {
 
         {pr.recent.length > 0 && (
           <Section title="Recent work">
-            <div className="divide-y overflow-hidden rounded-lg border bg-card">
+            <div className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
               {pr.recent.map((w) => (
                 <Link
                   key={`${w.project}#${w.number}`}
@@ -144,7 +144,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0 bg-card px-4 py-3">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 truncate text-xl font-semibold tabular-nums">{children}</dd>
+      <dd className="mt-1 truncate text-2xl font-semibold tracking-[-0.02em] tabular-nums">{children}</dd>
     </div>
   )
 }

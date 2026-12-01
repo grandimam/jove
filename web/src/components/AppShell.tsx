@@ -22,7 +22,10 @@ function Shell() {
     return (
       <SidebarProvider>
         <AppSidebar />
-        <SidebarInset className="min-w-0">
+        {/* Inset: the page floats on the sidebar's grey as a raised panel,
+            which scrolls on its own so the sticky page header stays inside
+            its rounded corners. */}
+        <SidebarInset className="min-w-0 md:h-[calc(100svh-1rem)] md:overflow-y-auto md:border md:border-sidebar-border">
           <Outlet />
         </SidebarInset>
       </SidebarProvider>

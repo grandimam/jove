@@ -1,16 +1,15 @@
 import { ArrowRight, Box, Briefcase, ChevronRight, GitPullRequest, Globe, KeyRound, Users } from "lucide-react"
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { CopyCommand } from "@/components/CopyCommand"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
 import { Logo, Wordmark } from "@/components/Logo"
+import { EASE, Orbits, Reveal, reducedMotion, useInView } from "@/components/motion"
 import { REPO, SiteNav, Wrap } from "@/components/SiteNav"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 const INSTALL = "curl -fsSL https://jove.run/install.sh | sh"
 const SIGN_IN = "/auth/github/login?return_to=%2F"
-const EASE = "cubic-bezier(0.2, 0.7, 0.2, 1)"
-const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
 // LandingPage is jove.run's front page for signed-out visitors. Signed-in
 // people see their groups at the same address; self-hosted servers skip it.
@@ -33,39 +32,6 @@ export function LandingPage() {
   )
 }
 
-/* ---------------------------------------------------------------- motion */
-
-function useInView<T extends HTMLElement>(threshold = 0.2) {
-  const ref = useRef<T>(null)
-  const [visible, setVisible] = useState(false)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    if (reducedMotion()) return setVisible(true)
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setVisible(true)
-          io.disconnect()
-        }
-      },
-      { threshold },
-    )
-    io.observe(el)
-    return () => io.disconnect()
-  }, [threshold])
-  return [ref, visible] as const
-}
-
-function Reveal({ children, delay = 0, className }: { children: ReactNode; delay?: number; className?: string }) {
-  const [ref, visible] = useInView<HTMLDivElement>(0.15)
-  return (
-    <div ref={ref} data-visible={visible} className={cn("reveal", className)} style={{ "--delay": `${delay}ms` } as CSSProperties}>
-      {children}
-    </div>
-  )
-}
-
 // SectionHead is every section's small label and heading, one size below
 // the hero, so the hero is the only display-size type on the page.
 function SectionHead({ label, title, children }: { label: string; title: ReactNode; children?: ReactNode }) {
@@ -83,7 +49,7 @@ function SectionHead({ label, title, children }: { label: string; title: ReactNo
 function Hero() {
   return (
     <section className="relative pt-20 pb-24 sm:pt-28">
-      <Orbits />
+      <Orbits className="top-[-180px] right-[-260px] hidden size-[820px] lg:block" />
       <Wrap className="relative">
         <Reveal>
           <p className="text-[13px] text-muted-foreground">Open source · works with Claude Code, Codex and opencode</p>
@@ -118,25 +84,6 @@ function Hero() {
   )
 }
 
-// Orbits: the mark's idea, drawn large and faint behind the hero. Jove is
-// Jupiter; the runners are its moons.
-function Orbits() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 800 800"
-      className="pointer-events-none absolute top-[-180px] right-[-260px] hidden size-[820px] text-foreground lg:block"
-    >
-      {[360, 280, 200].map((r, i) => (
-        <g key={r} className="spin-slow" style={{ transformOrigin: "400px 400px", animationDuration: `${80 + i * 40}s`, animationDirection: i % 2 ? "reverse" : "normal" }}>
-          <circle cx="400" cy="400" r={r} fill="none" stroke="currentColor" strokeOpacity={0.07} />
-          <circle cx={400 + r} cy="400" r={i === 1 ? 7 : 4} className={i === 1 ? "fill-primary" : "fill-foreground/25"} />
-        </g>
-      ))}
-      <circle cx="400" cy="400" r="70" className="fill-foreground/[0.04]" />
-    </svg>
-  )
-}
 
 /* ------------------------------------------------------- the live board */
 

@@ -42,7 +42,7 @@ export function BoardView() {
       className={cn(
         "flex flex-1 flex-col gap-3 p-3 md:flex-row md:overflow-x-auto",
         // Headers above: (site nav +) page header + tabs. Visitors get the site column.
-        publicMode ? cn(SITE_COLUMN, "py-3 md:h-[calc(100svh-9rem)]") : "md:h-[calc(100svh-5.5rem)]",
+        publicMode ? cn(SITE_COLUMN, "py-3 md:h-[calc(100svh-9rem)]") : "md:h-[calc(100svh-6.5rem)]",
       )}
     >
       {board.columns.map((c) => {
@@ -63,11 +63,13 @@ export function BoardView() {
         }
         const shown = c.status === "done" ? c.tasks.slice(0, MAX_DONE) : c.tasks
         return (
-          <section key={c.status} className="flex min-h-0 min-w-0 flex-col rounded-lg bg-muted/50 md:min-w-[248px] md:flex-1">
+          <section key={c.status} className="flex min-h-0 min-w-0 flex-col rounded-xl bg-muted/60 md:min-w-[248px] md:flex-1">
             <header className="flex h-10 shrink-0 items-center gap-2 px-3">
               <StatusIcon status={c.status} />
               <span className="text-[13px] font-medium">{c.title}</span>
-              <span className="text-[13px] text-muted-foreground tabular-nums">{c.tasks.length}</span>
+              <span className="rounded-full bg-background px-1.5 text-[11px] leading-[18px] font-medium text-muted-foreground tabular-nums shadow-xs">
+                {c.tasks.length}
+              </span>
               {c.status === "queued" && canAdd && (
                 <Button variant="ghost" size="icon" className="ml-auto size-6 text-muted-foreground" onClick={newTask} aria-label="New task">
                   <Plus />

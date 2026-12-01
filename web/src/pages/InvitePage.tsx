@@ -24,7 +24,7 @@ export function InvitePage() {
         {preview.isPending ? (
           <Skeleton className="h-80 rounded-lg" />
         ) : preview.error ? (
-          <div className="rounded-lg border bg-card p-6">
+          <div className="rounded-xl border bg-card shadow-xs p-6">
             <div className="mb-4 flex size-10 items-center justify-center rounded-full bg-muted">
               <Unlink className="size-5 text-muted-foreground" />
             </div>
@@ -58,7 +58,7 @@ function InviteCard({ code, invite: p }: { code: string; invite: InvitePreview }
   const already = current && !outranks(p.role, current)
 
   return (
-    <div className="rounded-lg border bg-card">
+    <div className="rounded-xl border bg-card shadow-xs">
       <div className="p-6">
         <GroupMark handle={p.group} className="size-10 rounded-lg text-base" />
         <h1 className="mt-4 text-[15px] font-semibold">{name}</h1>

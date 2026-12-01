@@ -125,7 +125,7 @@ function RepositorySection() {
 
 function Section({ title, soon, children }: { title: string; soon?: boolean; children: ReactNode }) {
   return (
-    <section className="rounded-lg border">
+    <section className="rounded-xl border bg-card shadow-xs">
       <header className="flex items-center gap-2 border-b px-4 py-2.5">
         <h3 className="text-[13px] font-semibold">{title}</h3>
         {soon && (

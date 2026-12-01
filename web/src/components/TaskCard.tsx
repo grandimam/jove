@@ -10,8 +10,10 @@ export function TaskCard({ task }: { task: Task }) {
     <Link
       to={`?task=${task.number}`}
       className={cn(
-        "group block rounded-md border bg-card px-3 py-2.5 shadow-xs outline-none transition-colors",
-        "hover:border-foreground/15 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring/50",
+        "group block rounded-lg border bg-card px-3 py-2.5 shadow-xs outline-none transition-[border-color,box-shadow,transform] duration-150",
+        "hover:-translate-y-px hover:border-foreground/15 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring/50",
+        // The task an agent is working on now stands out from the rest of its column.
+        task.status === "running" && "border-running/45 ring-3 ring-running/10",
       )}
     >
       <div className="flex items-center gap-2 text-xs text-muted-foreground">

@@ -117,7 +117,15 @@ function GroupPage({ group }: { group: Group }) {
       </PageHeader>
 
       <div className={pageClass}>
-        {group.description && <p className="max-w-2xl text-[15px] text-muted-foreground">{group.description}</p>}
+        <header className="flex items-center gap-4">
+          <GroupMark handle={owner} className="size-12 shrink-0 rounded-xl text-lg" />
+          <div className="min-w-0">
+            <h1 className="truncate text-[clamp(1.5rem,2.6vw,2rem)] leading-tight font-semibold tracking-[-0.03em]">{name}</h1>
+            <p className="max-w-2xl text-[15px] text-pretty text-muted-foreground">
+              {group.description || `${group.visibility === "public" ? "Public" : "Private"} group · ${group.members} member${group.members === 1 ? "" : "s"}`}
+            </p>
+          </div>
+        </header>
 
         {/* Members see projects in the sidebar; visitors need them here. */}
         {(viewer || publicMode) && projects.data && projects.data.length > 0 && (
@@ -181,7 +189,7 @@ function Members({ group }: { group: Group }) {
       ) : !members.data ? (
         <Skeleton className="h-28 rounded-lg" />
       ) : (
-        <div className="divide-y overflow-hidden rounded-lg border bg-card">
+        <div className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
           {shown!.map((m) => (
             <div key={m.handle} className="flex h-14 items-center gap-3 px-4 text-[13px] hover:bg-accent/50">
               <Link to={`/${m.handle}`} className="flex min-w-0 flex-1 items-center gap-3">

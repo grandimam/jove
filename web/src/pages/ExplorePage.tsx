@@ -39,7 +39,7 @@ export function ExplorePage() {
       <div className={cn("mx-auto grid w-full gap-8", publicMode ? cn(SITE_COLUMN, "pt-12 pb-16") : "max-w-4xl p-6")}>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className={cn("font-semibold tracking-tight", publicMode ? "text-3xl tracking-[-0.03em]" : "text-xl")}>Find a group to help</h1>
+            <h1 className="text-[clamp(1.75rem,3.2vw,2.4rem)] leading-[1.08] font-semibold tracking-[-0.035em]">Find a group to help</h1>
             <p className="mt-1 text-muted-foreground">Public groups looking for help, and the people lending their agents to them.</p>
           </div>
           {search}
@@ -103,7 +103,7 @@ function People({ q }: { q: string }) {
     )
   }
   return (
-    <div className="divide-y overflow-hidden rounded-lg border bg-card">
+    <div className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
       {people.data.map((p) => (
         <Link key={p.handle} to={`/${p.handle}`} className="flex h-14 items-center gap-3 px-4 text-[13px] hover:bg-accent/50">
           <PersonAvatar person={p} className="size-7" />

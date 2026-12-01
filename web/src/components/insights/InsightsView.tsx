@@ -22,7 +22,7 @@ export function InsightsView({ owner, project }: { owner: string; project?: stri
   return (
     <div className="grid gap-5">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-[13px] font-semibold">Activity</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Activity</h2>
         <div className="inline-flex rounded-md border p-0.5" role="radiogroup" aria-label="Time range">
           {RANGES.map((r) => (
             <button
@@ -62,7 +62,7 @@ function Body({ data, owner, project }: { data: Insights; owner: string; project
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-xs md:grid-cols-5">
         <Tile label="Completed" value={t.completed} detail={`${t.failed} failed`} />
         <Tile label="Success rate" value={finished ? `${Math.round((t.completed / finished) * 100)}%` : "—"} detail="of finished attempts" />
         <Tile label="Avg wait" value={t.avg_wait_ms ? formatMS(t.avg_wait_ms) : "—"} detail="queued → picked up" />
@@ -249,7 +249,7 @@ function Tile({ label, value, detail }: { label: string; value: ReactNode; detai
   return (
     <div className="bg-card px-4 py-3">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums">{value}</div>
+      <div className="mt-1 text-2xl font-semibold tracking-[-0.02em] tabular-nums">{value}</div>
       {detail && <div className="mt-0.5 text-xs text-muted-foreground">{detail}</div>}
     </div>
   )
@@ -258,7 +258,7 @@ function Tile({ label, value, detail }: { label: string; value: ReactNode; detai
 function Panel({ title, toggle, children }: { title: string; toggle?: boolean; children: (asTable: boolean) => ReactNode }) {
   const [asTable, setAsTable] = useState(false)
   return (
-    <section className="overflow-hidden rounded-lg border bg-card">
+    <section className="overflow-hidden rounded-xl border bg-card shadow-xs">
       <header className="flex h-10 items-center justify-between border-b px-4">
         <h3 className="text-[13px] font-medium">{title}</h3>
         {toggle && (

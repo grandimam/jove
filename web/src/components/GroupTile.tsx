@@ -25,7 +25,7 @@ export function GroupTile({
   stats: { label: string; value?: ReactNode; live?: boolean }[]
 }) {
   return (
-    <Link to={`/${handle}`} className="group/card flex flex-col rounded-lg border bg-card p-4 transition-colors hover:border-foreground/15">
+    <Link to={`/${handle}`} className="group/card flex flex-col rounded-xl border bg-card p-4 shadow-xs transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-px hover:border-foreground/15 hover:shadow-md">
       <div className="flex items-center gap-2.5">
         <GroupMark handle={handle} className="size-7 rounded-md text-xs" />
         <div className="min-w-0 flex-1">
@@ -45,7 +45,7 @@ export function GroupTile({
       <dl className="mt-4 grid gap-2" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
         {stats.map((s) => (
           <div key={s.label} className="min-w-0">
-            <dd className="flex items-center gap-1.5 text-lg font-semibold tabular-nums">
+            <dd className="flex items-center gap-1.5 text-xl font-semibold tracking-[-0.02em] tabular-nums">
               {s.value === undefined ? <Skeleton className="h-6 w-8" /> : s.value}
               {s.live && <span className="size-1.5 rounded-full bg-review" />}
             </dd>

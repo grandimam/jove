@@ -50,7 +50,7 @@ export function AppSidebar() {
   const personal = me.data ? projectsOf(me.data.handle) : []
 
   return (
-    <Sidebar collapsible="icon">
+    <Sidebar collapsible="icon" variant="inset">
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
@@ -84,6 +84,11 @@ export function AppSidebar() {
           </SidebarMenu>
         </SidebarGroup>
 
+        {/* One block for the groups, so they sit 12px apart: each section's own
+            4px padding top and bottom, plus 4px between them. As separate
+            sidebar groups they'd get 8px padding each and 8px between, 24px
+            in all, which pulls a group's projects away from its name. */}
+        <div className="flex flex-col gap-1">
         {groups.data?.map((g) => (
           <OwnerSection
             key={g.handle}
@@ -106,7 +111,7 @@ export function AppSidebar() {
           />
         )}
 
-        <SidebarGroup>
+        <SidebarGroup className="py-1">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton onClick={() => setNewGroup(true)} className="text-muted-foreground" tooltip="New group">
@@ -115,6 +120,7 @@ export function AppSidebar() {
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
+        </div>
 
         <RunnersSection />
       </SidebarContent>
@@ -154,7 +160,7 @@ function OwnerSection({
   // icon slot, so it still marks each project when the sidebar collapses.
   return (
     <Collapsible defaultOpen className="group/collapsible">
-      <SidebarGroup>
+      <SidebarGroup className="py-1">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton

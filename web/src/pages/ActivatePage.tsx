@@ -23,7 +23,7 @@ export function ActivatePage() {
         <Crumb>Sign in a terminal</Crumb>
       </PageHeader>
       <div className="mx-auto w-full max-w-md p-6 pt-12">
-        <div className="rounded-lg border bg-card p-6">
+        <div className="rounded-xl border bg-card shadow-xs p-6">
           <div className="mb-4 flex size-10 items-center justify-center rounded-full bg-muted">
             <Terminal className="size-5" />
           </div>
