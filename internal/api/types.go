@@ -466,6 +466,51 @@ type Member struct {
 	JoinedAt    time.Time `json:"joined_at"`
 }
 
+// Invite is a link that lets people join a group with a role. The link is
+// shown once, when the invite is made; the server keeps only a hash of it.
+type Invite struct {
+	ID        int64     `json:"id"`
+	Group     string    `json:"group"`
+	Role      string    `json:"role"` // what accepting makes you
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	MaxUses   int       `json:"max_uses,omitempty"` // 0 means no limit
+	Uses      int       `json:"uses"`
+	Code      string    `json:"code,omitempty"` // only when the invite is made
+	URL       string    `json:"url,omitempty"`  // <public url>/invite/<code>, likewise
+}
+
+type CreateInviteRequest struct {
+	Role      string `json:"role"`                 // maintainer, member, contributor or requester
+	ExpiresIn int64  `json:"expires_in,omitempty"` // seconds; default 7 days, at most 30
+	MaxUses   int    `json:"max_uses,omitempty"`   // 0 means no limit
+}
+
+// InvitePreview is what an invite link shows before it's accepted.
+type InvitePreview struct {
+	Group       string    `json:"group"`
+	DisplayName string    `json:"display_name,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Visibility  string    `json:"visibility"`
+	Members     int       `json:"members"`
+	People      []Member  `json:"people"` // the first few members, owners first
+	Role        string    `json:"role"`   // what accepting makes you
+	InvitedBy   Member    `json:"invited_by"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	CurrentRole string    `json:"current_role,omitempty"` // the caller's role, if they're already a member
+}
+
+// SetRoleRequest changes a member's role.
+type SetRoleRequest struct {
+	Role string `json:"role"`
+}
+
+// TransferRequest hands a group's primary ownership to another owner.
+type TransferRequest struct {
+	Handle string `json:"handle"`
+}
+
 // Person is someone as Explore and their profile show them. Only people in
 // at least one public group appear.
 type Person struct {

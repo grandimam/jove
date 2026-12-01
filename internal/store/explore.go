@@ -165,6 +165,9 @@ func (s *Store) LeaveGroup(ctx context.Context, actor User, handle string) error
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memberships WHERE group_id = ? AND user_id = ?`, id, actor.ID); err != nil {
 			return err
 		}
+		if err := s.detachRunners(ctx, tx, id, actor.ID, actor.ID, "the runner's owner left the group"); err != nil {
+			return err
+		}
 		return s.event(ctx, tx, actor.ID, "group.left", eventRefs{owner: id})
 	})
 }

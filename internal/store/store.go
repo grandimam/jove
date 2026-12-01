@@ -723,14 +723,20 @@ func validateRepoURL(u string) error {
 	return errorf(ErrInvalid, "repo URL %q should start with https://, ssh:// or git@", u)
 }
 
-type eventRefs struct{ owner, project, task, runner int64 }
+// eventRefs says what an event touched. subject is the person it was about
+// (say, the member removed), and detail is JSON describing what changed.
+type eventRefs struct {
+	owner, project, task, runner, subject int64
+	detail                                string
+}
 
 // event records that actorID did something. actorID 0 means jove itself
 // (for example, expiring a lease).
 func (s *Store) event(ctx context.Context, tx *sql.Tx, actorID int64, kind string, ref eventRefs) error {
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO events (at, actor_id, kind, owner_id, project_id, task_id, runner_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		s.now().UnixMilli(), nullID(actorID), kind, nullID(ref.owner), nullID(ref.project), nullID(ref.task), nullID(ref.runner))
+		`INSERT INTO events (at, actor_id, kind, owner_id, project_id, task_id, runner_id, subject_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		s.now().UnixMilli(), nullID(actorID), kind, nullID(ref.owner), nullID(ref.project), nullID(ref.task), nullID(ref.runner),
+		nullID(ref.subject), ref.detail)
 	return err
 }
 
