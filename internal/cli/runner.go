@@ -32,6 +32,8 @@ func runnerStartCmd(g *globals) *cobra.Command {
 		fakeDuration time.Duration
 		fakeFailRate float64
 		maxTasks     int
+		trustTasks   bool
+		keepWorkdir  bool
 		// Scheduling: what this runner takes and its daily caps.
 		tags            []string
 		includeUntagged bool
@@ -42,13 +44,36 @@ func runnerStartCmd(g *globals) *cobra.Command {
 		Use:   "start",
 		Short: "Start a runner that picks up tasks from your projects",
 		Long: `Start a runner on this machine. It waits for tasks from the projects you
-list, runs each one with your local agent, and reports back.
+list, clones the project's repository for each one, runs your local agent in
+the clone, and sends back the files it changed. jove opens the pull request;
+the runner never pushes.
 
-Your agent's login never leaves this machine. Ctrl-C hands the current task
-back to the queue; a second Ctrl-C quits immediately.
+Your agent's login never leaves this machine, and jove never reads it.
+Ctrl-C hands the current task back to the queue; a second Ctrl-C quits
+immediately. Starting a runner with the same name again replaces the old one.
 
-Starting a runner with the same name again replaces the old one.`,
-		Example: `  jove runner start -p weekend-hackers/recipe-app
+Agents, and what each may do by default (the most restrictive mode it has
+that still lets it edit files):
+
+  claude    Claude Code. Reads and edits files in the clone only: no shell
+            commands, web fetch or MCP servers, and the repository's and
+            your own Claude settings (hooks included) are ignored.
+  codex     Codex. Edits files, and runs commands in Codex's sandbox: they
+            can write only inside the clone and temporary directories and
+            can't use the network, but they can read files elsewhere on
+            this machine. Codex can't be run without a shell.
+  opencode  opencode. Reads and edits files in the clone only: no shell
+            commands, web access or subagents, and the repository's own
+            opencode config and plugins are ignored.
+  fake      Pretends to work, without touching the clone. For trying jove.
+
+--trust-tasks lets the agent run any command as you, outside any sandbox and
+with network access (claude: --dangerously-skip-permissions; codex: --sandbox
+danger-full-access; opencode: shell, web and subagents allowed). Anyone who
+can add a task can tell your agent what to do, so only use it for projects
+whose tasks and code you trust.`,
+		Example: `  jove runner start --agent claude -p weekend-hackers/recipe-app
+  jove runner start --agent codex --trust-tasks -p weekend-hackers/recipe-app
   jove runner start --name second -p weekend-hackers/recipe-app --fake-duration 20s`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -61,11 +86,23 @@ Starting a runner with the same name again replaces the old one.`,
 				}
 			}
 			var a agents.Agent
-			switch agent {
-			case "fake":
+			if agent == "fake" {
 				a = &agents.Fake{Duration: fakeDuration, FailRate: fakeFailRate}
-			default:
-				return fmt.Errorf("unknown agent %q (only \"fake\" exists so far; real agents come in a later milestone)", agent)
+			} else {
+				var ok bool
+				if a, ok = agents.New(agent, trustTasks); !ok {
+					return fmt.Errorf("unknown agent %q: choose %s or fake", agent, strings.Join(agents.Real, ", "))
+				}
+			}
+			if c, ok := a.(agents.Checker); ok {
+				if err := c.Check(); err != nil {
+					return err
+				}
+			}
+			if a.NeedsRepo() {
+				if err := runner.CheckGit(); err != nil {
+					return err
+				}
 			}
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -84,14 +121,23 @@ Starting a runner with the same name again replaces the old one.`,
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "✓ runner %s is up · agent: %s · serving %s\n", reg.Runner.Name, reg.Runner.Agent, strings.Join(reg.Runner.Projects, ", "))
+			if m, ok := a.(interface{ Mode() string }); ok {
+				fmt.Fprintf(out, "  %s %s\n", a.Name(), m.Mode())
+				if !trustTasks {
+					fmt.Fprintf(out, "  (--trust-tasks lets it run commands; see `jove runner start --help`)\n")
+				}
+			} else {
+				fmt.Fprintf(out, "  the fake agent only pretends to work; use --agent %s for real work\n", strings.Join(agents.Real, ", --agent "))
+			}
 			fmt.Fprintf(out, "  your agent's login stays on this machine\n")
 			fmt.Fprintf(out, "  waiting for tasks (Ctrl-C to stop)\n")
 
 			return runner.Run(ctx, runner.Config{
-				Client:   c.WithToken(reg.Token),
-				Agent:    a,
-				Out:      out,
-				MaxTasks: maxTasks,
+				Client:      c.WithToken(reg.Token),
+				Agent:       a,
+				Out:         out,
+				MaxTasks:    maxTasks,
+				KeepWorkdir: keepWorkdir,
 			})
 		},
 	}
@@ -101,7 +147,9 @@ Starting a runner with the same name again replaces the old one.`,
 	}
 	cmd.Flags().StringVar(&name, "name", defaultRunnerName(), "name for this runner, unique among your runners")
 	cmd.Flags().StringSliceVarP(&projects, "project", "p", defaultProjects, "project to serve, as owner/name (repeatable; env JOVE_PROJECT)")
-	cmd.Flags().StringVar(&agent, "agent", "fake", "agent to run tasks with")
+	cmd.Flags().StringVar(&agent, "agent", "fake", "agent to run tasks with: "+strings.Join(agents.Real, ", ")+", or fake (pretends to work)")
+	cmd.Flags().BoolVar(&trustTasks, "trust-tasks", false, "let the agent run any command as you, outside any sandbox and with network access (by default it may only edit files in the task's clone, or for codex run sandboxed commands; see above)")
+	cmd.Flags().BoolVar(&keepWorkdir, "keep-workdir", false, "keep each task's clone after the task ends, for debugging (clones go in "+runner.DefaultWorkRoot()+")")
 	cmd.Flags().DurationVar(&fakeDuration, "fake-duration", 10*time.Second, "how long the fake agent takes per task")
 	cmd.Flags().Float64Var(&fakeFailRate, "fake-fail-rate", 0, "chance (0-1) that the fake agent fails a task")
 	cmd.Flags().IntVar(&maxTasks, "max-tasks", 0, "stop after this many tasks (0 = keep going)")
