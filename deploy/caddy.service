@@ -10,6 +10,10 @@ Group=caddy
 Environment=HOME=/var/lib/caddy
 ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
 ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --force
+# Come back if Caddy crashes or is killed. Waiting 5s between tries keeps it
+# under systemd's default limit of 5 starts in 10s, so it never gives up.
+Restart=always
+RestartSec=5
 TimeoutStopSec=5s
 LimitNOFILE=1048576
 PrivateTmp=true
