@@ -229,7 +229,7 @@ func (s *Store) ListGroups(ctx context.Context, actor User) ([]api.Group, error)
 func (s *Store) queryGroups(ctx context.Context, actor User, filter string, args ...any) ([]api.Group, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT o.id, o.handle, o.display_name, g.visibility, g.join_policy, m.role, COALESCE(po.handle, ''), o.created_at,
-		       g.description,
+		       g.description, g.max_queued_per_requester,
 		       (SELECT COUNT(*) FROM memberships x WHERE x.group_id = o.id),
 		       (SELECT COUNT(*) FROM projects p WHERE p.owner_id = o.id)
 		FROM memberships m
@@ -248,7 +248,7 @@ func (s *Store) queryGroups(ctx context.Context, actor User, filter string, args
 		var g api.Group
 		var id, created int64
 		if err := rows.Scan(&id, &g.Handle, &g.DisplayName, &g.Visibility, &g.JoinPolicy, &g.Role, &g.PrimaryOwner, &created,
-			&g.Description, &g.Members, &g.Projects); err != nil {
+			&g.Description, &g.MaxQueuedPerRequester, &g.Members, &g.Projects); err != nil {
 			return nil, err
 		}
 		g.CreatedAt = msTime(created)
@@ -361,6 +361,9 @@ func (s *Store) CreateTask(ctx context.Context, actor User, owner, project strin
 		}
 		if !canAddTasks(p.role) {
 			return errorf(ErrForbidden, "your role in %s (%s) can't add tasks; ask a maintainer", owner, p.role)
+		}
+		if err := checkQueueLimit(ctx, tx, actor, p.id, actor.ID, p.ref); err != nil {
+			return err
 		}
 		if err := tx.QueryRowContext(ctx,
 			`UPDATE projects SET next_task_number = next_task_number + 1 WHERE id = ? RETURNING next_task_number - 1`,

@@ -271,3 +271,59 @@ func TestRunnerSettingsAndWhoSeesThem(t *testing.T) {
 		wantKind(t, err, ErrInvalid)
 	}
 }
+
+func TestQueueLimitPerRequester(t *testing.T) {
+	ctx := context.Background()
+	s, aisha := setup(t)
+	ben := user(t, s, "ben")
+	join(t, s, "weekend-hackers", ben, api.RoleMember)
+	two, minus := 2, -1
+	_, err := s.UpdateGroup(ctx, ben, "weekend-hackers", api.UpdateGroupRequest{MaxQueuedPerRequester: &two})
+	wantKind(t, err, ErrForbidden)
+	_, err = s.UpdateGroup(ctx, aisha, "weekend-hackers", api.UpdateGroupRequest{MaxQueuedPerRequester: &minus})
+	wantKind(t, err, ErrInvalid)
+	g, err := s.UpdateGroup(ctx, aisha, "weekend-hackers", api.UpdateGroupRequest{MaxQueuedPerRequester: &two})
+	if err != nil || g.MaxQueuedPerRequester != 2 {
+		t.Fatalf("UpdateGroup = %+v, %v", g, err)
+	}
+
+	addBen := func(title string) error {
+		_, err := s.CreateTask(ctx, ben, "weekend-hackers", "recipe-app", api.CreateTaskRequest{Title: title})
+		return err
+	}
+	if addBen("b1") != nil || addBen("b2") != nil {
+		t.Fatal("ben couldn't queue two tasks")
+	}
+	wantKind(t, addBen("b3"), ErrConflict)
+	addTask(t, s, aisha, "a1", "") // the limit is per person
+	addTask(t, s, aisha, "a2", "")
+
+	// Once one of his tasks starts, ben can queue another.
+	r, _ := register(t, s, aisha, "macbook")
+	if got := take(t, s, r, 1); got[0] != "b1" {
+		t.Fatalf("claimed %v", got)
+	}
+	if err := addBen("b3"); err != nil {
+		t.Fatal(err)
+	}
+	// Retrying counts too: it queues the task again.
+	if _, err := s.CancelTask(ctx, ben, "weekend-hackers", "recipe-app", 2); err != nil { // b2
+		t.Fatal(err)
+	}
+	if err := addBen("b4"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.RetryTask(ctx, aisha, "weekend-hackers", "recipe-app", 2)
+	wantKind(t, err, ErrConflict)
+
+	if lists, _ := s.ListGroups(ctx, aisha); lists[0].MaxQueuedPerRequester != 2 {
+		t.Fatalf("ListGroups = %+v", lists[0])
+	}
+	zero := 0
+	if _, err := s.UpdateGroup(ctx, aisha, "weekend-hackers", api.UpdateGroupRequest{MaxQueuedPerRequester: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	if err := addBen("b5"); err != nil {
+		t.Fatalf("with the limit off: %v", err)
+	}
+}

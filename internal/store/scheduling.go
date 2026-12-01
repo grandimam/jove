@@ -30,8 +30,9 @@ const (
 	// capWindow is how far back a runner's daily caps look.
 	capWindow = 24 * time.Hour
 
-	maxTasksPerDayCap  = 10_000
-	maxAgentMinutesCap = 24 * 60 // a runner works on one task at a time
+	maxTasksPerDayCap     = 10_000
+	maxAgentMinutesCap    = 24 * 60 // a runner works on one task at a time
+	maxQueuedPerRequester = 10_000
 )
 
 // pickTask chooses the task runner r claims next. It runs inside the claim
@@ -207,4 +208,26 @@ func capOf(ctx context.Context, q querier, runnerID int64, lim limits, now time.
 		}
 	}
 	return c, nil
+}
+
+// checkQueueLimit refuses to queue another of creator's tasks in a project
+// when they already have as many queued there as its group allows.
+func checkQueueLimit(ctx context.Context, tx *sql.Tx, actor User, projectID, creatorID int64, ref string) error {
+	var limit, queued int
+	var handle string
+	err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(g.max_queued_per_requester, 0), o.handle,
+		       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.created_by = o.id AND t.status = 'queued')
+		FROM projects p
+		JOIN owners o ON o.id = ?
+		LEFT JOIN groups g ON g.owner_id = p.owner_id
+		WHERE p.id = ?`, creatorID, projectID).Scan(&limit, &handle, &queued)
+	if err != nil || limit == 0 || queued < limit {
+		return err
+	}
+	who := handle + " already has"
+	if creatorID == actor.ID {
+		who = "you already have"
+	}
+	return errorf(ErrConflict, "%s %d tasks queued in %s, the most its group allows at once; one has to start first", who, queued, ref)
 }

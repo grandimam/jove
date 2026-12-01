@@ -215,6 +215,9 @@ func (s *Store) RetryTask(ctx context.Context, actor User, owner, project string
 		if status != api.StatusFailed && status != api.StatusCanceled {
 			return errorf(ErrConflict, "%s#%d is %s; only failed or canceled tasks can be retried", p.ref, number, status)
 		}
+		if err := checkQueueLimit(ctx, tx, actor, p.id, createdBy, p.ref); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE tasks SET status = 'queued', lease_expiries = 0, updated_at = ? WHERE id = ?`,
 			s.now().UnixMilli(), id); err != nil {

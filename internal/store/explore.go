@@ -23,12 +23,14 @@ func (s *Store) GetGroup(ctx context.Context, actor User, handle string) (api.Gr
 	var created int64
 	err = s.db.QueryRowContext(ctx, `
 		SELECT o.handle, o.display_name, g.visibility, g.join_policy, COALESCE(po.handle, ''), o.created_at, g.description,
+		       g.max_queued_per_requester,
 		       (SELECT COUNT(*) FROM memberships x WHERE x.group_id = o.id),
 		       (SELECT COUNT(*) FROM projects p WHERE p.owner_id = o.id)
 		FROM groups g JOIN owners o ON o.id = g.owner_id
 		LEFT JOIN owners po ON po.id = g.primary_owner_id
 		WHERE g.owner_id = ?`, id).
-		Scan(&g.Handle, &g.DisplayName, &g.Visibility, &g.JoinPolicy, &g.PrimaryOwner, &created, &g.Description, &g.Members, &g.Projects)
+		Scan(&g.Handle, &g.DisplayName, &g.Visibility, &g.JoinPolicy, &g.PrimaryOwner, &created, &g.Description,
+			&g.MaxQueuedPerRequester, &g.Members, &g.Projects)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Group{}, errorf(ErrNotFound, "%q is a person, not a group", handle)
 	}
@@ -55,7 +57,8 @@ func (s *Store) GetGroup(ctx context.Context, actor User, handle string) (api.Gr
 	return g, nil
 }
 
-// UpdateGroup changes a group's name, description or visibility. Owners only.
+// UpdateGroup changes a group's name, description, visibility or queue limit.
+// Owners only.
 // Public groups are open to join; private ones are invite-only.
 func (s *Store) UpdateGroup(ctx context.Context, actor User, handle string, req api.UpdateGroupRequest) (api.Group, error) {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -81,6 +84,14 @@ func (s *Store) UpdateGroup(ctx context.Context, actor User, handle string, req 
 				return errorf(ErrInvalid, "description is longer than %d characters", maxDescriptionLen)
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE groups SET description = ? WHERE owner_id = ?`, desc, id); err != nil {
+				return err
+			}
+		}
+		if n := req.MaxQueuedPerRequester; n != nil {
+			if *n < 0 || *n > maxQueuedPerRequester {
+				return errorf(ErrInvalid, "queued tasks per person must be 0 (no limit) to %d", maxQueuedPerRequester)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE groups SET max_queued_per_requester = ? WHERE owner_id = ?`, *n, id); err != nil {
 				return err
 			}
 		}
