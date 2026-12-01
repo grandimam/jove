@@ -105,11 +105,34 @@ Details that matter:
 
 ## Fairness
 
-- Round-robin by submitter within a project, so one person queueing 50
-  tasks doesn't starve everyone else.
-- Per-member daily caps set by the group.
-- A runner runs its owner's own tasks first.
-- Contribution is recognized, not paid.
+The server picks each runner's next task (`internal/store/scheduling.go`).
+The rules, in order:
+
+1. **Reach.** Only projects the runner serves, in groups where its owner can
+   still run tasks.
+2. **Tags.** A runner started with `--tags frontend,go` takes only tasks
+   sharing one of its tags, plus untagged tasks. Untagged tasks need nothing
+   special, and if tagged runners skipped them, untagged work could wait with
+   no one to take it; `--include-untagged=false` opts out. A runner without
+   tags takes any task.
+3. **Caps.** Each member protects their own subscription with
+   `--max-tasks-per-day` and `--max-agent-time-per-day`. Both count the
+   attempts the runner started in the last 24 hours (rolling, not calendar
+   days), agent time in full. A runner at a cap gets no task and shows as
+   resting until the cap lifts; a held poll wakes then. Caps are checked
+   before a claim, so the task that reaches one still finishes. Only the
+   runner's owner sees its caps; everyone sees that it's resting.
+4. **Priority.** High, then normal, then low.
+5. **Turns.** Within a priority, the requester (task creator) whose tasks in
+   that project were claimed least recently goes next; someone never served
+   goes first. One person queueing 50 tasks takes turns with everyone else.
+6. **Age.** Each requester's oldest task first.
+
+A group's owners can also cap how many tasks one person may have queued at
+once in each project.
+
+Later: a runner runs its owner's own tasks first. Contribution is
+recognized, not paid.
 
 ## Sign-in
 
