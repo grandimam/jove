@@ -73,13 +73,17 @@ export function AddRunnerDialog({
             </p>
           </Step>
           <Step n={4} title="Start the runner">
+            <p className="text-xs text-muted-foreground">
+              On macOS, and on Linux with bubblewrap installed, every task runs in a sandbox: the agent can run commands,
+              but sees only a fresh clone of the repository and reaches only its own servers.
+            </p>
             <label className="flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5">
               <span className="grid flex-1 gap-1">
-                <span className="text-[13px] font-medium">Let the agent run commands</span>
+                <span className="text-[13px] font-medium">Without a sandbox, let the agent run commands</span>
                 <span className="text-xs text-muted-foreground">
-                  By default it can only edit files in a fresh clone of the repository. With{" "}
-                  <code className="font-mono whitespace-nowrap">--trust-tasks</code> it can also run commands on this machine, like
-                  installing packages or running tests. Tasks are written by other people, so only turn this on if you
+                  On a machine without a sandbox the agent can only edit files in the clone. With{" "}
+                  <code className="font-mono whitespace-nowrap">--trust-tasks</code> it can also run commands there, as you,
+                  like installing packages or running tests. Tasks are written by other people, so only turn this on if you
                   trust everyone who can add them.
                 </span>
               </span>

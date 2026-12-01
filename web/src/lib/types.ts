@@ -215,6 +215,10 @@ export interface Runner {
   max_agent_minutes_per_day?: number
   capped_until?: string // resting at a daily cap until then
   capped_by?: "tasks" | "agent_time"
+  // How the runner confines its agent to each task. Public groups' tasks go
+  // only to runners with a sandbox, or started with --unsafe-no-sandbox.
+  sandbox?: "none" | "seatbelt" | "bubblewrap"
+  unsafe_no_sandbox?: boolean
 }
 
 export interface InsightTotals {

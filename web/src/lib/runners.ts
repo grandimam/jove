@@ -35,3 +35,12 @@ export function capsLabel(r: Runner): string | undefined {
   if (r.max_agent_minutes_per_day) caps.push(`${formatMS(r.max_agent_minutes_per_day * 60_000)} agent time`)
   return caps.length ? `${caps.join(" · ")} a day` : undefined
 }
+
+// sandboxLabel says how a runner confines its agent: "seatbelt",
+// "bubblewrap", "no sandbox", or "no sandbox · unsafe" for one started with
+// --unsafe-no-sandbox. Undefined when the server doesn't say.
+export function sandboxLabel(r: Runner): string | undefined {
+  if (!r.sandbox) return undefined
+  if (r.sandbox !== "none") return r.sandbox
+  return r.unsafe_no_sandbox ? "no sandbox · unsafe" : "no sandbox"
+}

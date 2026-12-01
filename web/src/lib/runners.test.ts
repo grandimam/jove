@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { capsLabel, restingFor, runnerState } from "./runners"
+import { capsLabel, restingFor, runnerState, sandboxLabel } from "./runners"
 import type { Runner } from "./types"
 
 const runner = (extra: Partial<Runner> = {}): Runner => ({
@@ -34,5 +34,15 @@ describe("capsLabel", () => {
     expect(capsLabel(runner({ max_tasks_per_day: 10, max_agent_minutes_per_day: 180 }))).toBe("10 tasks · 3h agent time a day")
     expect(capsLabel(runner({ max_tasks_per_day: 1 }))).toBe("1 task a day")
     expect(capsLabel(runner())).toBeUndefined()
+  })
+})
+
+describe("sandboxLabel", () => {
+  it("names the sandbox, or says there's none", () => {
+    expect(sandboxLabel(runner({ sandbox: "seatbelt" }))).toBe("seatbelt")
+    expect(sandboxLabel(runner({ sandbox: "bubblewrap" }))).toBe("bubblewrap")
+    expect(sandboxLabel(runner({ sandbox: "none" }))).toBe("no sandbox")
+    expect(sandboxLabel(runner({ sandbox: "none", unsafe_no_sandbox: true }))).toBe("no sandbox · unsafe")
+    expect(sandboxLabel(runner())).toBeUndefined()
   })
 })

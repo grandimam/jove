@@ -8,7 +8,7 @@ import { Avatar } from "@/components/icons"
 import { EmptyState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { capsLabel, restingFor, runnerState } from "@/lib/runners"
+import { capsLabel, restingFor, runnerState, sandboxLabel } from "@/lib/runners"
 import { ago } from "@/lib/time"
 import type { Runner } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -85,7 +85,10 @@ export function RunnersView() {
                       </span>
                       {state === "resting" && rest && <span className="block text-xs text-muted-foreground">{rest}</span>}
                     </TableCell>
-                    <TableCell className="text-muted-foreground">{r.agent}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {r.agent}
+                      <SandboxLabel runner={r} />
+                    </TableCell>
                     <TableCell>
                       <Takes runner={r} />
                     </TableCell>
@@ -108,6 +111,26 @@ export function RunnersView() {
       )}
       <AddRunnerDialog open={adding} onOpenChange={setAdding} project={`${owner}/${project}`} />
     </div>
+  )
+}
+
+// SandboxLabel says how the runner confines its agent to each task.
+function SandboxLabel({ runner }: { runner: Runner }) {
+  const label = sandboxLabel(runner)
+  if (!label) return null
+  const boxed = runner.sandbox !== "none"
+  const title = boxed
+    ? "Tasks run in a sandbox: the agent sees only the task's clone"
+    : runner.unsafe_no_sandbox
+      ? "Tasks run without a sandbox, public groups' included (--unsafe-no-sandbox)"
+      : "Tasks run without a sandbox, so it takes no public groups' tasks"
+  return (
+    <span
+      title={title}
+      className={cn("mt-0.5 block text-xs", boxed ? "text-muted-foreground" : "text-running")}
+    >
+      {label}
+    </span>
   )
 }
 
