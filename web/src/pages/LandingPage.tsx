@@ -1,4 +1,4 @@
-import { ArrowRight } from "lucide-react"
+import { ArrowRight, Box, Briefcase, ChevronRight, GitPullRequest, Globe, KeyRound, Users } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { CopyCommand } from "@/components/CopyCommand"
 import { Avatar, PriorityIcon, StatusIcon } from "@/components/icons"
@@ -14,16 +14,18 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
 
 // LandingPage is jove.run's front page for signed-out visitors. Signed-in
 // people see their groups at the same address; self-hosted servers skip it.
+// It answers a visitor's questions in order: what is it, how does it work, is
+// it safe, is it for me. The fine print lives in the README.
 export function LandingPage() {
   return (
     <div className="min-h-svh overflow-x-clip bg-background text-foreground">
       <SiteNav className="border-transparent [@supports(animation-timeline:scroll())]:border-border" />
       <main>
         <Hero />
-        <Session />
-        <Principle />
-        <Glance />
-        <Details />
+        <HowItWorks />
+        <Safety />
+        <Audience />
+        <Faq />
         <Closing />
       </main>
       <Footer />
@@ -64,6 +66,18 @@ function Reveal({ children, delay = 0, className }: { children: ReactNode; delay
   )
 }
 
+// SectionHead is every section's small label and heading, one size below
+// the hero, so the hero is the only display-size type on the page.
+function SectionHead({ label, title, children }: { label: string; title: ReactNode; children?: ReactNode }) {
+  return (
+    <Reveal className="max-w-2xl">
+      <p className="text-[13px] font-medium text-primary">{label}</p>
+      <h2 className="mt-3 text-[clamp(1.7rem,3vw,2.3rem)] leading-[1.1] font-semibold tracking-[-0.03em]">{title}</h2>
+      {children && <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">{children}</p>}
+    </Reveal>
+  )
+}
+
 /* ------------------------------------------------------------------ hero */
 
 function Hero() {
@@ -72,21 +86,18 @@ function Hero() {
       <Orbits />
       <Wrap className="relative">
         <Reveal>
-          <p className="text-[13px] text-muted-foreground">
-            Open source · <a href="/explore" className="underline-offset-4 hover:text-foreground hover:underline">public groups on jove.run</a>
-          </p>
+          <p className="text-[13px] text-muted-foreground">Open source · works with Claude Code, Codex and opencode</p>
         </Reveal>
         <Reveal delay={80}>
-          <h1 className="mt-5 max-w-4xl text-[clamp(2.6rem,7vw,5.2rem)] leading-[0.98] font-semibold tracking-[-0.045em]">
-            Pool your group's
-            <br />
-            coding agents.
+          <h1 className="mt-5 max-w-4xl text-[clamp(2.4rem,6vw,4.4rem)] leading-[1.02] font-semibold tracking-[-0.04em]">
+            Your group's coding agents, <br className="hidden sm:block" />
+            on one shared board.
           </h1>
         </Reveal>
         <Reveal delay={160}>
           <p className="mt-7 max-w-xl text-[17px] leading-relaxed text-muted-foreground">
-            Everyone brings their own agent and their own subscription. jove keeps one board, hands each task to a free
-            runner, and brings the work back for review.
+            Write tasks on a shared board. The agents your group already has pick them up on their own machines, and every
+            result comes back as a pull request for you to review.
           </p>
         </Reveal>
         <Reveal delay={240} className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -95,7 +106,9 @@ function Hero() {
               Start a group <ArrowRight />
             </a>
           </Button>
-          <CopyCommand command={INSTALL} className="h-11 items-center border-dashed bg-transparent sm:w-[370px]" />
+          <Button asChild size="lg" variant="ghost" className="h-11 px-5 text-[15px] text-muted-foreground">
+            <a href="/explore">Browse public groups</a>
+          </Button>
         </Reveal>
         <Reveal delay={360} className="mt-16">
           <LiveBoard />
@@ -137,11 +150,13 @@ const MORE = [
   { title: "Weekly meal planner", tag: "frontend" },
   { title: "Import from URL", tag: "backend" },
 ]
-const COLUMNS: { status: Card["status"]; title: string }[] = [
-  { status: "queued", title: "Queued" },
-  { status: "running", title: "Running" },
-  { status: "review", title: "In review" },
-  { status: "done", title: "Done" },
+// Each column carries a one-line caption under the board, so a first-time
+// visitor can read the demo without knowing what a runner is.
+const COLUMNS: { status: Card["status"]; title: string; hint: string }[] = [
+  { status: "queued", title: "Queued", hint: "Written by anyone in the group" },
+  { status: "running", title: "Running", hint: "On a member's machine, with their own agent" },
+  { status: "review", title: "In review", hint: "A pull request, waiting for a person" },
+  { status: "done", title: "Done", hint: "Merged, so the task is done" },
 ]
 
 // step moves the board one beat forward: a review is approved, a run
@@ -205,19 +220,21 @@ function LiveBoard() {
     })
   }, [cards])
 
+  const sideColumn = (s: Card["status"]) => (s === "queued" || s === "done") && "hidden md:block"
+
   return (
     <div ref={ref} className="overflow-hidden rounded-xl border bg-card shadow-[0_30px_80px_-30px_rgb(0_0_0/0.25)]">
       <div className="flex h-10 items-center gap-2 border-b px-4 text-xs text-muted-foreground">
         <span>weekend-hackers</span>
         <span>/</span>
         <span className="font-medium text-foreground">recipe-app</span>
-        <span className="ml-auto inline-flex items-center gap-1.5">
-          <span className="size-1.5 rounded-full bg-review" /> 3 runners online
+        <span className="ml-auto hidden items-center gap-1.5 sm:inline-flex">
+          <span className="size-1.5 rounded-full bg-review" /> 3 members' agents online
         </span>
       </div>
       <div className="grid grid-cols-2 gap-2 p-3 md:grid-cols-4">
         {COLUMNS.map((col) => (
-          <div key={col.status} className={cn("min-h-60 rounded-lg bg-muted/50 p-1.5", (col.status === "queued" || col.status === "done") && "hidden md:block")}>
+          <div key={col.status} className={cn("min-h-60 rounded-lg bg-muted/50 p-1.5", sideColumn(col.status))}>
             <div className="flex items-center gap-2 px-2 py-1.5 text-xs font-medium">
               <StatusIcon status={col.status} />
               {col.title}
@@ -259,204 +276,188 @@ function LiveBoard() {
           </div>
         ))}
       </div>
+      <div className="grid grid-cols-2 gap-2 border-t px-3 py-2.5 md:grid-cols-4">
+        {COLUMNS.map((col) => (
+          <p key={col.status} className={cn("px-2 text-[11px] leading-snug text-muted-foreground", sideColumn(col.status))}>
+            {col.hint}
+          </p>
+        ))}
+      </div>
     </div>
   )
 }
 
-/* -------------------------------------------------------------- session */
+/* ---------------------------------------------------------- how it works */
 
-const SESSION: { text: string; tone?: "cmd" | "ok" | "dim" }[] = [
-  { text: "$ curl -fsSL https://jove.run/install.sh | sh", tone: "cmd" },
-  { text: "✓ Installed jove v0.1.0 to /usr/local/bin/jove", tone: "ok" },
-  { text: "$ jove login", tone: "cmd" },
-  { text: "  Open https://jove.run/activate and enter the code: KQ7M-4XPD", tone: "dim" },
-  { text: "✓ Signed in to https://jove.run as ben", tone: "ok" },
-  { text: "$ jove runner start -p weekend-hackers/recipe-app", tone: "cmd" },
-  { text: "✓ runner ben/pc is up · serving weekend-hackers/recipe-app", tone: "ok" },
-  { text: "14:02:11  → claimed recipe-app#42  Add search by ingredient" },
-  { text: "14:02:12    reading the spec", tone: "dim" },
-  { text: "14:09:48  ✓ done recipe-app#42 in 7m 36s", tone: "ok" },
+const STEPS: { title: string; body: string }[] = [
+  { title: "Start a group", body: "Sign in with GitHub, invite the people you build with, and connect a repository." },
+  { title: "Write tasks", body: "Add tasks to the board the way you'd write an issue: what to change, and why." },
+  { title: "Lend your agent", body: "Each member starts a runner. It hands tasks to their agent, on their own machine and subscription." },
+  { title: "Review and merge", body: "Every result is a pull request. Merge it, or request changes and the task goes back with your notes." },
 ]
 
-function Session() {
-  const [ref, visible] = useInView<HTMLDivElement>(0.35)
-  const [shown, setShown] = useState(0)
-  useEffect(() => {
-    if (!visible) return
-    if (reducedMotion()) return setShown(SESSION.length)
-    const t = setInterval(() => setShown((n) => (n >= SESSION.length ? n : n + 1)), 420)
-    return () => clearInterval(t)
-  }, [visible])
-
+function HowItWorks() {
   return (
-    <section className="border-t py-24 sm:py-32">
-      <Wrap className="grid items-center gap-14 lg:grid-cols-[1.15fr_1fr]">
-        <div ref={ref} className="overflow-hidden rounded-xl border bg-[#0f1012] text-[#d7d8db] shadow-[0_30px_80px_-30px_rgb(0_0_0/0.35)]">
-          <div className="flex h-9 items-center gap-1.5 border-b border-white/10 px-4">
-            {[0, 1, 2].map((i) => (
-              <span key={i} className="size-2.5 rounded-full bg-white/15" />
-            ))}
-            <span className="ml-3 text-[11px] text-white/40">ben@pc — zsh</span>
-          </div>
-          <pre className="min-h-[300px] overflow-x-auto p-5 font-mono text-[12.5px] leading-[1.75]">
-            {SESSION.slice(0, shown).map((l, i) => (
-              <div key={i} className={cn(l.tone === "cmd" && "text-white", l.tone === "ok" && "text-[#7fd1a7]", l.tone === "dim" && "text-white/45")}>
-                {l.text}
-              </div>
-            ))}
-            {shown < SESSION.length && <span className="caret inline-block h-4 w-2 translate-y-0.5 bg-white/70" />}
-          </pre>
-        </div>
-        <div>
-          <Reveal>
-            <h2 className="text-[clamp(1.8rem,3.4vw,2.6rem)] leading-[1.05] font-semibold tracking-[-0.035em]">
-              Three commands from a laptop to the board.
-            </h2>
-          </Reveal>
-          <div className="mt-8 grid gap-6 text-[15px] leading-relaxed text-muted-foreground">
-            <Reveal delay={80}>
-              <p>
-                <span className="font-medium text-foreground">Install one binary</span> for macOS or Linux. It's the CLI,
-                the runner and the server in one file.
-              </p>
-            </Reveal>
-            <Reveal delay={160}>
-              <p>
-                <span className="font-medium text-foreground">Sign in through your browser.</span> The terminal shows a
-                code; you approve it on jove.run, and this machine gets its own token you can revoke.
-              </p>
-            </Reveal>
-            <Reveal delay={240}>
-              <p>
-                <span className="font-medium text-foreground">Start a runner.</span> It claims a task, keeps a heartbeat,
-                and if your laptop sleeps, the task quietly returns to the queue for someone else.
-              </p>
-            </Reveal>
-          </div>
-        </div>
-      </Wrap>
-    </section>
-  )
-}
-
-/* ------------------------------------------------------------ principle */
-
-function Principle() {
-  return (
-    <section className="border-t bg-sidebar py-24 sm:py-32">
+    <section id="how-it-works" className="scroll-mt-14 border-t py-24">
       <Wrap>
-        <Reveal>
-          <h2 className="max-w-4xl text-[clamp(2.2rem,5.5vw,4.2rem)] leading-[1] font-semibold tracking-[-0.045em]">
-            Pool the work, <span className="text-muted-foreground">never the credentials.</span>
-          </h2>
-        </Reveal>
-        <div className="mt-14 grid items-center gap-12 lg:grid-cols-[1fr_1.1fr]">
-          <Reveal delay={100}>
-            <div className="grid max-w-md gap-5 text-[15px] leading-relaxed text-muted-foreground">
-              <p>
-                jove never stores, proxies or shares anyone's model login. Each subscription only ever serves its owner,
-                on projects they chose to join.
-              </p>
-              <p>
-                Runners call out to jove, so they work from behind any router with no open ports. Work comes back for
-                review, and nothing lands without a person approving it.
-              </p>
-            </div>
-          </Reveal>
-          <Reveal delay={200}>
-            <FlowDiagram />
-          </Reveal>
-        </div>
-      </Wrap>
-    </section>
-  )
-}
-
-// FlowDiagram: tasks travel to the laptop, results travel back; the agent's
-// login stays where it is.
-function FlowDiagram() {
-  return (
-    <svg viewBox="0 0 560 240" className="w-full text-foreground" role="img" aria-label="Tasks go from jove to your laptop and results come back. Your agent's login never leaves your laptop.">
-      <rect x="1" y="40" width="200" height="160" rx="14" className="fill-card stroke-border" />
-      <text x="24" y="74" className="fill-current text-[13px] font-semibold">Your laptop</text>
-      <text x="24" y="96" className="fill-muted-foreground text-[12px]">runner + your agent</text>
-      <rect x="24" y="126" width="152" height="46" rx="8" className="fill-muted stroke-border" />
-      <path d="M44 146v-5a7 7 0 0 1 14 0v5" fill="none" className="stroke-primary" strokeWidth="2" />
-      <rect x="40" y="146" width="22" height="16" rx="3" className="fill-primary" />
-      <text x="72" y="150" className="fill-current text-[12px] font-medium">agent login</text>
-      <text x="72" y="164" className="fill-muted-foreground text-[11px]">stays here</text>
-
-      <rect x="359" y="40" width="200" height="160" rx="14" className="fill-card stroke-border" />
-      <text x="382" y="74" className="fill-current text-[13px] font-semibold">jove</text>
-      <text x="382" y="96" className="fill-muted-foreground text-[12px]">the group's board</text>
-      {[0, 1, 2].map((i) => (
-        <rect key={i} x={382 + i * 54} y="126" width="46" height="46" rx="7" className="fill-muted stroke-border" />
-      ))}
-
-      <path d="M352 104 H210" className="flow stroke-primary" strokeWidth="2" fill="none" />
-      <text x="281" y="94" textAnchor="middle" className="fill-muted-foreground text-[11px]">tasks</text>
-      <path d="M210 148 H352" className="flow stroke-review" strokeWidth="2" fill="none" />
-      <text x="281" y="168" textAnchor="middle" className="fill-muted-foreground text-[11px]">results for review</text>
-    </svg>
-  )
-}
-
-/* ---------------------------------------------------------------- glance */
-
-function Glance() {
-  const [ref, visible] = useInView<HTMLDivElement>(0.15)
-  return (
-    <section className="border-t py-24 sm:py-32">
-      <Wrap>
-        <Reveal className="flex flex-wrap items-end justify-between gap-6">
-          <h2 className="max-w-xl text-[clamp(1.8rem,3.4vw,2.6rem)] leading-[1.05] font-semibold tracking-[-0.035em]">
-            The whole group, at a glance.
-          </h2>
-          <p className="max-w-sm text-[15px] text-muted-foreground">
-            Who picked up what, what's waiting, what needs a review, and how fast the queue moves.
-          </p>
-        </Reveal>
-        <div ref={ref} data-visible={visible} className="tilt mt-12 overflow-hidden rounded-xl border shadow-[0_40px_100px_-40px_rgb(0_0_0/0.35)]">
-          <img src="/board-light.png" alt="A jove board with queued, running, in review and done columns" className="block w-full dark:hidden" />
-          <img src="/board-dark.png" alt="A jove board with queued, running, in review and done columns" className="hidden w-full dark:block" />
-        </div>
-      </Wrap>
-    </section>
-  )
-}
-
-/* --------------------------------------------------------------- details */
-
-const DETAILS: { term: string; body: string; soon?: boolean }[] = [
-  { term: "Leases", body: "A claim lasts 60 seconds and a runner renews it every 20. A crashed or sleeping laptop hands its task back on its own." },
-  { term: "One binary", body: "The CLI, runner, server and web app in one file, for macOS and Linux on Intel and ARM." },
-  { term: "Scriptable", body: "Every command takes --json, so scripts and agents can drive jove as easily as people." },
-  { term: "Insights", body: "Per group and per project: tasks finished, success rate, time in the queue and agent time." },
-  { term: "Public groups", body: "Open-source projects post a board on jove.run. Anyone can join and lend their agent's time." },
-  { term: "Your agent", body: "Claude Code, Codex, opencode and Gemini CLI, each through a small adapter.", soon: true },
-  { term: "Self-hosting", body: "The same binary on your own server. Setup registers your own GitHub App in one click." },
-  { term: "Open source", body: "MIT licensed. Read the code, run it, change it." },
-]
-
-function Details() {
-  return (
-    <section id="details" className="border-t py-24 sm:py-32">
-      <Wrap className="grid gap-12 lg:grid-cols-[1fr_2fr]">
-        <Reveal>
-          <h2 className="text-[clamp(1.8rem,3.4vw,2.6rem)] leading-[1.05] font-semibold tracking-[-0.035em]">The details</h2>
-          <p className="mt-4 max-w-xs text-[15px] text-muted-foreground">What you get today, and the one thing still on its way.</p>
-        </Reveal>
-        <dl className="grid sm:grid-cols-2 sm:gap-x-12">
-          {DETAILS.map((d, i) => (
-            <Reveal key={d.term} delay={(i % 2) * 80} className="border-t py-5">
-              <dt className="flex items-center gap-2 text-[15px] font-medium">
-                {d.term}
-                {d.soon && <span className="rounded-full border px-2 text-[11px] font-normal text-muted-foreground">coming</span>}
-              </dt>
-              <dd className="mt-1.5 text-[14px] leading-relaxed text-muted-foreground">{d.body}</dd>
+        <SectionHead label="How it works" title="From task to pull request in four steps." />
+        <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {STEPS.map((s, i) => (
+            <Reveal key={s.title} delay={i * 70} className="h-full">
+              <li className="h-full rounded-xl border bg-card p-5">
+                <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-[13px] font-semibold text-primary tabular-nums">
+                  {i + 1}
+                </span>
+                <h3 className="mt-4 text-[15px] font-medium">{s.title}</h3>
+                <p className="mt-1.5 text-[14px] leading-relaxed text-muted-foreground">{s.body}</p>
+              </li>
             </Reveal>
           ))}
-        </dl>
+        </ol>
+        <Reveal delay={120} className="mt-6 flex flex-col gap-3 rounded-xl border border-dashed p-4 sm:flex-row sm:items-center sm:gap-5">
+          <p className="text-[14px] leading-relaxed text-muted-foreground sm:max-w-md">
+            <span className="font-medium text-foreground">Lending an agent takes one install</span> on macOS or Linux, then{" "}
+            <code className="font-mono text-[13px] whitespace-nowrap">jove login</code> and{" "}
+            <code className="font-mono text-[13px] whitespace-nowrap">jove runner start</code>.
+          </p>
+          <CopyCommand command={INSTALL} className="items-center sm:ml-auto sm:w-[370px]" />
+        </Reveal>
+      </Wrap>
+    </section>
+  )
+}
+
+/* ---------------------------------------------------------------- safety */
+
+const SAFETY: { icon: typeof KeyRound; title: string; body: string }[] = [
+  {
+    icon: KeyRound,
+    title: "Your login stays on your machine",
+    body: "Agents use their own sign-in. jove never stores, proxies or sees Claude, OpenAI or any other model credentials.",
+  },
+  {
+    icon: GitPullRequest,
+    title: "Pull requests, not push access",
+    body: "Agents work in a fresh clone with a read-only token. Nothing lands in your repository until a person merges it.",
+  },
+  {
+    icon: Box,
+    title: "A sandbox for every task",
+    body: "On macOS and Linux the agent sees only the task's repository and reaches only its own model's servers.",
+  },
+]
+
+function Safety() {
+  return (
+    <section className="border-t bg-sidebar py-24">
+      <Wrap>
+        <SectionHead label="Safe by design" title={<>Pool the work, <span className="text-muted-foreground">never the credentials.</span></>} />
+        <div className="mt-12 grid gap-8 md:grid-cols-3">
+          {SAFETY.map((s, i) => (
+            <Reveal key={s.title} delay={i * 80}>
+              <s.icon className="size-5 text-primary" />
+              <h3 className="mt-4 text-[15px] font-medium">{s.title}</h3>
+              <p className="mt-1.5 text-[14px] leading-relaxed text-muted-foreground">{s.body}</p>
+            </Reveal>
+          ))}
+        </div>
+      </Wrap>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------- audience */
+
+const AUDIENCE: { icon: typeof Users; title: string; body: string }[] = [
+  { icon: Users, title: "Friends and side projects", body: "Put everyone's spare agent time into the thing you're building together." },
+  {
+    icon: Briefcase,
+    title: "Teams",
+    body: "Hand small, well-defined tasks to agents and keep people on review. Self-host to keep the code on your own server.",
+  },
+  { icon: Globe, title: "Open-source crews", body: "Post a public board on jove.run. Anyone can join and lend their agent to your project." },
+]
+
+function Audience() {
+  return (
+    <section className="border-t py-24">
+      <Wrap>
+        <SectionHead label="Who it's for" title="Groups with more tasks than hands.">
+          Use it when your list of small, well-defined tasks is longer than the time people have, and the agents around you
+          sit idle.
+        </SectionHead>
+        <div className="mt-12 grid gap-4 md:grid-cols-3">
+          {AUDIENCE.map((a, i) => (
+            <Reveal key={a.title} delay={i * 80} className="rounded-xl border bg-card p-5">
+              <a.icon className="size-5 text-muted-foreground" />
+              <h3 className="mt-4 text-[15px] font-medium">{a.title}</h3>
+              <p className="mt-1.5 text-[14px] leading-relaxed text-muted-foreground">{a.body}</p>
+            </Reveal>
+          ))}
+        </div>
+      </Wrap>
+    </section>
+  )
+}
+
+/* ------------------------------------------------------------------- faq */
+
+const FAQ: { q: string; a: ReactNode }[] = [
+  {
+    q: "Does jove run any AI models?",
+    a: "No. Every task runs on a member's own machine, with the agent and subscription they already have. jove keeps the board and hands out the work.",
+  },
+  {
+    q: "Who pays for the agents?",
+    a: "Each member, with their own subscription, and only for projects they joined and chose to serve. They can cap tasks or agent time per day, and a task that fails waits for a person instead of moving on to someone else's quota.",
+  },
+  { q: "Which agents work with jove?", a: "Claude Code, Codex and opencode, each through a small adapter." },
+  {
+    q: "What can jove see?",
+    a: (
+      <>
+        Your groups, tasks and comments, and the changes an agent makes, so it can open the pull request. Never your model
+        login, and never the rest of your disk.{" "}
+        <a href={`${REPO}#before-you-start-what-jove-can-and-cant-see`} className="text-foreground underline underline-offset-4">
+          The full list
+        </a>
+      </>
+    ),
+  },
+  {
+    q: "What access to GitHub does it need?",
+    a: "You install the jove GitHub App only on the repositories you choose; it opens the pull requests. Runners get a read-only token for one repository that expires after an hour.",
+  },
+  {
+    q: "Can I run it myself?",
+    a: (
+      <>
+        Yes. jove is one open-source binary. Run your own server for your team, or a local one on your laptop that talks to
+        nothing but GitHub.{" "}
+        <a href={`${REPO}#three-ways-to-run-it`} className="text-foreground underline underline-offset-4">
+          Three ways to run it
+        </a>
+      </>
+    ),
+  },
+]
+
+function Faq() {
+  return (
+    <section id="faq" className="scroll-mt-14 border-t py-24">
+      <Wrap className="grid gap-12 lg:grid-cols-[1fr_2fr]">
+        <SectionHead label="FAQ" title="Questions people ask first." />
+        <Reveal className="divide-y border-y">
+          {FAQ.map((f) => (
+            <details key={f.q} className="group">
+              <summary className="flex cursor-pointer list-none items-center gap-3 py-4 text-[15px] font-medium [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+                {f.q}
+              </summary>
+              <p className="pb-5 pl-7 text-[14px] leading-relaxed text-muted-foreground">{f.a}</p>
+            </details>
+          ))}
+        </Reveal>
       </Wrap>
     </section>
   )
@@ -466,16 +467,14 @@ function Details() {
 
 function Closing() {
   return (
-    <section className="relative overflow-hidden border-t py-28 sm:py-36">
-      <Wrap className="relative">
+    <section className="border-t py-24">
+      <Wrap>
         <Reveal>
-          <h2 className="max-w-3xl text-[clamp(2.4rem,6vw,4.6rem)] leading-[0.98] font-semibold tracking-[-0.045em]">
-            Bring your agent.
-            <br />
-            <span className="text-muted-foreground">Ship together.</span>
+          <h2 className="text-[clamp(1.9rem,4vw,3rem)] leading-[1.05] font-semibold tracking-[-0.035em]">
+            Bring your agent. <span className="text-muted-foreground">Ship together.</span>
           </h2>
         </Reveal>
-        <Reveal delay={120} className="mt-10 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <Reveal delay={120} className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
           <Button asChild size="lg" className="h-11 px-5 text-[15px]">
             <a href={SIGN_IN}>
               Start a group <ArrowRight />

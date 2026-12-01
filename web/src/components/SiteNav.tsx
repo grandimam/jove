@@ -32,8 +32,8 @@ export function SiteNav({ className }: { className?: string }) {
             Explore
           </Link>
           {landing && (
-            <a href={pathname === "/" ? "#details" : "/#details"} className={item(false)}>
-              Details
+            <a href={pathname === "/" ? "#how-it-works" : "/#how-it-works"} className={item(false)}>
+              How it works
             </a>
           )}
           <a href={REPO} className={item(false)}>
