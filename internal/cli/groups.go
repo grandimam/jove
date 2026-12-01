@@ -12,7 +12,7 @@ import (
 )
 
 func groupCmd(g *globals) *cobra.Command {
-	cmd := &cobra.Command{Use: "group", Short: "Create and list groups"}
+	cmd := &cobra.Command{Use: "group", Short: "Create groups and manage who's in them"}
 
 	var displayName string
 	create := &cobra.Command{
@@ -57,6 +57,7 @@ func groupCmd(g *globals) *cobra.Command {
 	}
 
 	cmd.AddCommand(create, list)
+	cmd.AddCommand(memberCmds(g)...)
 	return cmd
 }
 

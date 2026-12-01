@@ -20,8 +20,9 @@ import (
 
 // cli runs jove commands against a fresh in-memory server.
 type cli struct {
-	t   *testing.T
-	url string
+	t     *testing.T
+	url   string
+	store *store.Store
 }
 
 func newCLI(t *testing.T) *cli {
@@ -45,7 +46,7 @@ func newCLI(t *testing.T) *cli {
 	t.Cleanup(srv.Close)
 	t.Cleanup(api.Stop)
 	t.Setenv("JOVE_PROJECT", "")
-	return &cli{t: t, url: srv.URL}
+	return &cli{t: t, url: srv.URL, store: st}
 }
 
 func (c *cli) run(args ...string) (string, error) {
