@@ -30,7 +30,7 @@ var (
 var reservedHandles = set(
 	"about", "activate", "admin", "api", "app", "assets", "auth", "blog",
 	"dashboard", "docs", "explore", "group", "groups", "help", "install",
-	"jove", "login", "logout", "me", "new", "pricing", "privacy", "project",
+	"invite", "jove", "login", "logout", "me", "new", "pricing", "privacy", "project",
 	"projects", "root", "run", "runner", "runners", "security", "settings", "setup",
 	"signup", "static", "status", "support", "system", "task", "tasks",
 	"terms", "user", "users", "www",
