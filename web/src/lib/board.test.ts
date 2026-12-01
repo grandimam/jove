@@ -16,6 +16,12 @@ describe("groupTasks", () => {
     expect(columns[0].tasks.map((t) => t.number)).toEqual([3, 2, 4, 1])
   })
 
+  it("lets requesters take turns within a priority", () => {
+    const by = (n: number, who: string, priority: Task["priority"] = "normal") => task(n, "queued", { created_by: who, priority })
+    const { columns } = groupTasks([by(1, "aisha"), by(2, "aisha"), by(3, "aisha"), by(4, "ben"), by(5, "chen"), by(6, "ben", "high")])
+    expect(columns[0].tasks.map((t) => t.number)).toEqual([6, 1, 4, 5, 2, 3])
+  })
+
   it("shows newest done first and adds Failed only when needed", () => {
     const { columns, canceled } = groupTasks([
       task(1, "done", { updated_at: "2026-12-01T01:00:00Z" }), task(2, "done", { updated_at: "2026-12-01T02:00:00Z" }),
