@@ -22,6 +22,7 @@ import (
 	"jove.run/jove/internal/api"
 	"jove.run/jove/internal/client"
 	"jove.run/jove/internal/runner/agents"
+	"jove.run/jove/internal/sandbox"
 )
 
 type Config struct {
@@ -36,6 +37,14 @@ type Config struct {
 	// KeepWorkdir leaves each clone in place after its attempt, for
 	// debugging.
 	KeepWorkdir bool
+	// Sandbox, if set, runs every task of a real agent inside it, where the
+	// agent may run commands but sees only the task (docs/sandbox.md). Nil
+	// means this machine has none: real agents keep their own restricted
+	// (or trusted) modes, and public groups' tasks are refused.
+	Sandbox sandbox.Sandbox
+	// UnsafeNoSandbox lets a runner without a sandbox work on public
+	// groups' tasks anyway, with a warning on every task.
+	UnsafeNoSandbox bool
 
 	limits limits // what a result may carry; the api limits unless a test says otherwise
 }
@@ -65,6 +74,9 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if cfg.WorkRoot == "" {
 		cfg.WorkRoot = DefaultWorkRoot()
+	}
+	if abs, err := filepath.Abs(cfg.WorkRoot); err == nil {
+		cfg.WorkRoot = abs // the sandbox wants absolute paths
 	}
 	if cfg.limits == (limits{}) {
 		cfg.limits = defaultLimits
@@ -167,11 +179,18 @@ func (r *runner) work(ctx context.Context, c api.Claim) {
 }
 
 // attempt does the work for a claim: clone the project's repository if it
-// has one, run the agent there, and collect what the agent changed.
-func (r *runner) attempt(ctx context.Context, c api.Claim) (api.CompleteRequest, error) {
+// has one, run the agent there (in the sandbox, if this machine has one),
+// and collect what the agent changed. Neither the result nor the error
+// carries the agent's login or anything that looks like a credential.
+func (r *runner) attempt(ctx context.Context, c api.Claim) (_ api.CompleteRequest, err error) {
 	if c.Repo == nil && r.Agent.NeedsRepo() {
 		return api.CompleteRequest{}, errNoRepo
 	}
+	if err := r.guard(c); err != nil {
+		return api.CompleteRequest{}, err
+	}
+	secrets := newSecrets(c)
+	defer func() { err = secrets.redactError(err) }()
 	job := agents.Job{Task: c.Task, Prompt: prompt(c.Task, c.Repo, c.Feedback)}
 	var ws *workspace
 	if c.Repo != nil {
@@ -180,16 +199,24 @@ func (r *runner) attempt(ctx context.Context, c api.Claim) (api.CompleteRequest,
 			branch = "default branch"
 		}
 		r.say("  cloning %s (%s)", c.Repo.FullName, branch)
-		var err error
-		if ws, err = clone(ctx, r.WorkRoot, workdirName(c), *c.Repo); err != nil {
+		var dir string
+		var done func()
+		if ws, dir, done, err = r.cloneFor(ctx, c); err != nil {
 			return api.CompleteRequest{}, err
 		}
-		defer r.cleanup(ws)
+		defer done()
 		r.say("  cloned %s at %.12s into %s", c.Repo.FullName, ws.baseSHA, ws.dir)
 		job.Dir, job.Repo = ws.dir, c.Repo.FullName
+		if dir != "" {
+			if job.Box, err = r.box(dir, secrets); err != nil {
+				return api.CompleteRequest{}, err
+			}
+			job.Prompt += sandboxNote
+			r.say("  running %s in the %s sandbox", r.Agent.Name(), r.Sandbox.Name())
+		}
 	}
 
-	log := &prefixWriter{say: r.say, prefix: "  " + r.Agent.Name() + ": "}
+	log := &prefixWriter{say: r.sayRedacted(secrets), prefix: "  " + r.Agent.Name() + ": "}
 	res, err := r.Agent.Run(ctx, job, log)
 	log.flush()
 	if err != nil {
@@ -213,6 +240,9 @@ func (r *runner) attempt(ctx context.Context, c api.Claim) (api.CompleteRequest,
 		req.Summary = strings.TrimSpace(req.Summary + "\n\njove left out changes it can't send yet: " + left + ".")
 	}
 	req.Changes = got.changes
+	if err := checkSecrets(ctx, ws, req, secrets); err != nil {
+		return api.CompleteRequest{}, err
+	}
 	b, err := json.Marshal(req)
 	if err != nil {
 		return api.CompleteRequest{}, fmt.Errorf("couldn't encode the result: %w", err)

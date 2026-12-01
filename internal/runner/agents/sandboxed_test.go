@@ -100,6 +100,21 @@ func (h *fakeHome) install(link, target, script string) (string, string) {
 	return l, resolved
 }
 
+// programPaths are the agent's program paths the sandbox must let it read:
+// the link on PATH, the link again with its directory resolved (here the
+// temporary directory goes through /var -> /private/var on macOS, and the
+// kernel sees that path), and the program it points to.
+func programPaths(link, target string) []string {
+	paths := []string{link}
+	dir, _ := filepath.EvalSymlinks(filepath.Dir(link))
+	for _, p := range []string{filepath.Join(dir, filepath.Base(link)), target} {
+		if !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
 func (h *fakeHome) hasSecret(s string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -173,7 +188,7 @@ func TestClaudeSandboxSpec(t *testing.T) {
 		}
 		checkSpec(t, h, spec, append([]string{link}, args...),
 			h.wantEnv(filepath.Dir(link), append(env, "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test-token-0123456789")...),
-			[]string{link, target, filepath.Join(h.dir, ".local", "share", "claude")},
+			append(programPaths(link, target), filepath.Join(h.dir, ".local", "share", "claude")),
 			[]string{"api.anthropic.com", "platform.claude.com"}, false)
 		if !h.hasSecret("sk-ant-oat01-test-token-0123456789") {
 			t.Error("the token wasn't reported as a secret")
@@ -185,7 +200,7 @@ func TestClaudeSandboxSpec(t *testing.T) {
 
 	t.Run("keychain", func(t *testing.T) {
 		h := newFakeHome(t)
-		link, _ := h.install("bin/claude", "bin/claude", "#!/bin/sh\n") // not a link, outside any known root
+		link, target := h.install("bin/claude", "bin/claude", "#!/bin/sh\n") // not a link, outside any known root
 		box := h.box("darwin")
 		st, err := (&Claude{}).sandboxSetup(box)
 		if err != nil {
@@ -195,13 +210,8 @@ func TestClaudeSandboxSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resolved, _ := filepath.EvalSymlinks(link)
-		readOnly := []string{link}
-		if resolved != link {
-			readOnly = append(readOnly, resolved)
-		}
 		checkSpec(t, h, spec, append([]string{link}, args...), h.wantEnv(filepath.Dir(link), env...),
-			readOnly, []string{"api.anthropic.com", "platform.claude.com"}, true)
+			programPaths(link, target), []string{"api.anthropic.com", "platform.claude.com"}, true)
 		got, err := os.Readlink(filepath.Join(h.scratch, "Library", "Keychains"))
 		if err != nil || got != filepath.Join(h.dir, "Library", "Keychains") {
 			t.Errorf("Keychains link = %q, %v", got, err)
@@ -265,7 +275,7 @@ func TestCodexSandboxSpec(t *testing.T) {
 		[]string{link, "exec", "--dangerously-bypass-approvals-and-sandbox", "--ephemeral", "--json", "--color", "never",
 			"--cd", h.clone, "--output-last-message", last, "-"},
 		h.wantEnv(filepath.Dir(link), "CODEX_HOME="+codexHome),
-		[]string{link, target, filepath.Join(h.dir, ".codex", "packages")},
+		append(programPaths(link, target), filepath.Join(h.dir, ".codex", "packages")),
 		[]string{"chatgpt.com", "auth.openai.com", "api.openai.com"}, false)
 	checkCopied(t, filepath.Join(codexHome, "auth.json"), codexAuth)
 	if _, err := os.Stat(filepath.Join(codexHome, "config.toml")); err == nil {
@@ -322,14 +332,10 @@ func TestOpencodeSandboxSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readOnly := []string{link}
-	if target != link {
-		readOnly = append(readOnly, target)
-	}
 	checkSpec(t, h, spec,
 		[]string{link, "run", "--format", "json", "--agent", "build", "--dir", h.clone},
 		h.wantEnv(filepath.Dir(link), opencodeConfig(opencodeTrusted)...),
-		append(readOnly, filepath.Join(h.dir, ".opencode")),
+		append(programPaths(link, target), filepath.Join(h.dir, ".opencode")),
 		[]string{"models.dev", "api.anthropic.com", "console.anthropic.com", "opencode.ai", "*.opencode.ai"}, false)
 	checkCopied(t, filepath.Join(h.scratch, ".local", "share", "opencode", "auth.json"), opencodeAuth)
 	if !strings.Contains(strings.Join(st.notes, "\n"), "provider mystery") {

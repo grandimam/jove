@@ -150,12 +150,12 @@ func (c command) runBoxed(ctx context.Context, path string, log io.Writer, onLin
 // found at path, in dir. Its environment is built from scratch: the runner's
 // own, which may hold jove's token, never reaches the agent.
 func sandboxSpec(dir string, box *Box, path string, st *setup, stdin string) (sandbox.Spec, error) {
-	readOnly := []string{path}
+	readOnly := linkPaths(path)
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return sandbox.Spec{}, err
 	}
-	if target != path {
+	if !slices.Contains(readOnly, target) {
 		readOnly = append(readOnly, target)
 	}
 	for _, root := range st.roots {
@@ -176,6 +176,19 @@ func sandboxSpec(dir string, box *Box, path string, st *setup, stdin string) (sa
 		AllowKeychain:  st.keychain,
 		OnDenied:       box.OnDenied,
 	}, nil
+}
+
+// linkPaths is path as written and, if its directory goes through a
+// symbolic link, as the kernel sees it: running a program through a link
+// reads the link itself, at its real location, before its target.
+func linkPaths(path string) []string {
+	paths := []string{path}
+	if d, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		if real := filepath.Join(d, filepath.Base(path)); real != path {
+			paths = append(paths, real)
+		}
+	}
+	return paths
 }
 
 // baseEnv is what every agent gets in the sandbox. The scratch HOME matters:
