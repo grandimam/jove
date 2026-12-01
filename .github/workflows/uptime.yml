@@ -10,7 +10,7 @@ on:
   schedule:
     # Every 10 minutes, at :03, :13 and so on rather than on the hour, when
     # GitHub's scheduler is busiest and most likely to delay or drop runs.
-    - cron: "3-59/10 * * * *"
+    - cron: "3,13,23,33,43,53 * * * *"
   workflow_dispatch:
 
 permissions:
