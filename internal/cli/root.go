@@ -110,6 +110,7 @@ Pool the work, never the credentials.`,
 		taskCmd(g),
 		boardCmd(g),
 		runnerCmd(g),
+		updateCmd(),
 		versionCmd(),
 	)
 	return root

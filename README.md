@@ -130,6 +130,9 @@ checksums. You can also build from source (see [Development](#development)).
 curl -fsSL https://jove.run/install.sh | sh
 ```
 
+To update later, run `jove update`. It installs the latest release the same
+way, checksum included (`--version v0.2.0` picks one).
+
 The machine that runs a runner also needs a coding agent that's installed and
 signed in: `claude`, `codex` or `opencode`.
 
@@ -293,6 +296,7 @@ the runners circling a group's work are its moons.)
 | `jove board [owner/project]` | The board, in your terminal |
 | `jove runner start -p <owner/project> --agent <claude\|codex\|opencode>` | Work on tasks from this machine, in a sandbox where it has one (`--trust-tasks`, `--unsafe-no-sandbox`, `--tags`, `--max-tasks-per-day`, `--max-agent-time-per-day`) |
 | `jove runner list` | Your runners and what they're doing |
+| `jove update` | Update jove to the latest release (`--version`, `--force`) |
 
 Every command takes `--json`. `-p owner/project` (or `$JOVE_PROJECT`) picks the
 project and `--server` (or `$JOVE_SERVER`) picks the server. Tasks can be named
