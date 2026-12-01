@@ -40,7 +40,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return s.configured ? <SignInPage /> : <SetupPage />
   }
   // Signed-out visitors may browse public groups, people and Explore; the
-  // pages themselves show "not found" for anything private.
+  // pages themselves show "not found" for anything private. Invite links
+  // (/invite/<code>) render the same way: the invite, with a sign-in that
+  // comes back to it.
   return <>{children}</>
 }
 

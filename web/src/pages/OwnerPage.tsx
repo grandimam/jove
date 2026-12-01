@@ -5,6 +5,8 @@ import { toast } from "sonner"
 import { GroupGitHub } from "@/components/github"
 import { GroupMark, PersonAvatar } from "@/components/icons"
 import { InsightsView } from "@/components/insights/InsightsView"
+import { InviteDialog } from "@/components/InviteDialog"
+import { MemberMenu } from "@/components/MemberMenu"
 import { usePageClass, usePublicMode } from "@/components/mode"
 import { NewProjectDialog } from "@/components/NewProjectDialog"
 import { Crumb, PageHeader } from "@/components/PageHeader"
@@ -50,6 +52,7 @@ function GroupPage({ group }: { group: Group }) {
   const { pathname } = useLocation()
   const [newProject, setNewProject] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [invite, setInvite] = useState(false)
   const name = group.display_name || owner
   useGitHubReturn(group, () => setSettings(true))
   const viewer = group.role === "viewer"
@@ -79,10 +82,17 @@ function GroupPage({ group }: { group: Group }) {
             >
               <UserPlus /> Join
             </Button>
-          ) : group.role === "owner" ? (
-            <Button size="sm" variant="ghost" className="h-7 text-muted-foreground" onClick={() => setSettings(true)}>
-              <Settings /> Settings
-            </Button>
+          ) : can.manage(group.role) ? (
+            <>
+              <Button size="sm" variant="ghost" className="h-7 text-muted-foreground" aria-label="Invite" onClick={() => setInvite(true)}>
+                <UserPlus /> <span className="hidden sm:inline">Invite</span>
+              </Button>
+              {group.role === "owner" && (
+                <Button size="sm" variant="ghost" className="h-7 text-muted-foreground" aria-label="Settings" onClick={() => setSettings(true)}>
+                  <Settings /> <span className="hidden sm:inline">Settings</span>
+                </Button>
+              )}
+            </>
           ) : null
         }
       >
@@ -148,6 +158,7 @@ function GroupPage({ group }: { group: Group }) {
 
       {can.manage(group.role) && <NewProjectDialog open={newProject} onOpenChange={setNewProject} defaultOwner={owner} />}
       {group.role === "owner" && <GroupSettings group={group} open={settings} onOpenChange={setSettings} />}
+      {can.manage(group.role) && <InviteDialog group={group} open={invite} onOpenChange={setInvite} />}
     </>
   )
 }
@@ -156,6 +167,8 @@ function GroupPage({ group }: { group: Group }) {
 // runners finished for it.
 function Members({ group }: { group: Group }) {
   const members = useGroupMembers(group.handle)
+  const me = useMe()
+  const manager = can.manage(group.role)
   const [all, setAll] = useState(false)
   const shown = all ? members.data : members.data?.slice(0, 8)
   return (
@@ -170,19 +183,22 @@ function Members({ group }: { group: Group }) {
       ) : (
         <div className="divide-y overflow-hidden rounded-lg border bg-card">
           {shown!.map((m) => (
-            <Link key={m.handle} to={`/${m.handle}`} className="flex h-14 items-center gap-3 px-4 text-[13px] hover:bg-accent/50">
-              <PersonAvatar person={m} className="size-7" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{m.display_name || m.handle}</div>
-                <div className="truncate text-xs text-muted-foreground">
-                  {m.handle} · {m.handle === group.primary_owner ? "Primary owner" : m.role[0].toUpperCase() + m.role.slice(1)}
+            <div key={m.handle} className="flex h-14 items-center gap-3 px-4 text-[13px] hover:bg-accent/50">
+              <Link to={`/${m.handle}`} className="flex min-w-0 flex-1 items-center gap-3">
+                <PersonAvatar person={m} className="size-7" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{m.display_name || m.handle}</div>
+                  <div className="truncate text-xs text-muted-foreground">
+                    {m.handle} · {m.handle === group.primary_owner ? "Primary owner" : m.role[0].toUpperCase() + m.role.slice(1)}
+                  </div>
                 </div>
-              </div>
-              <div className="w-24 text-right">
-                <div className="font-semibold tabular-nums">{m.completed}</div>
-                <div className="text-xs text-muted-foreground">tasks done</div>
-              </div>
-            </Link>
+                <div className="w-24 text-right">
+                  <div className="font-semibold tabular-nums">{m.completed}</div>
+                  <div className="text-xs text-muted-foreground">tasks done</div>
+                </div>
+              </Link>
+              {manager && <MemberMenu group={group} member={m} me={me.data?.handle} />}
+            </div>
           ))}
           {!all && members.data.length > 8 && (
             <button type="button" onClick={() => setAll(true)} className="h-10 w-full text-[13px] text-muted-foreground hover:bg-accent/50 hover:text-foreground">

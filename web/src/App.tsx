@@ -10,6 +10,7 @@ import { HomePage } from "@/pages/HomePage"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 import { ActivatePage } from "@/pages/ActivatePage"
 import { ExplorePage } from "@/pages/ExplorePage"
+import { InvitePage } from "@/pages/InvitePage"
 import { OwnerPage } from "@/pages/OwnerPage"
 import { BoardView } from "@/pages/project-views/BoardView"
 import { InsightsTab } from "@/pages/project-views/InsightsTab"
@@ -42,6 +43,7 @@ const router = createBrowserRouter([
       { path: "/", element: <HomePage /> },
       { path: "/activate", element: <ActivatePage /> },
       { path: "/explore", element: <ExplorePage /> },
+      { path: "/invite/:code", element: <InvitePage /> },
       { path: "/:owner", element: <OwnerPage /> },
       {
         path: "/:owner/:project",
