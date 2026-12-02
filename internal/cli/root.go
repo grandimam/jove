@@ -1,5 +1,5 @@
-// Package cli defines the jove command line: one binary for the server,
-// runners (soon) and the people adding work.
+// Package cli defines the jove command line: one binary for the local
+// server, the runners and the person adding work.
 package cli
 
 import (
@@ -37,7 +37,7 @@ func Main() int {
 func describe(err error) string {
 	var unreachable *client.UnreachableError
 	if errors.As(err, &unreachable) {
-		return fmt.Sprintf("can't reach the jove server at %s\n  Start one with `jove server`, or point --server / JOVE_SERVER at a running one.", unreachable.Server)
+		return fmt.Sprintf("can't reach the jove server at %s\n  Open the jove app, or start one with `jove server`.", unreachable.Server)
 	}
 	if client.HasCode(err, api.CodeSignInRequired) {
 		return err.Error() + "\n  Run `jove login` to sign in from this machine."

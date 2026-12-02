@@ -1,13 +1,9 @@
 package server_test
 
 import (
-	"bytes"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -124,22 +120,6 @@ func TestGitHubRepos(t *testing.T) {
 	// Anonymous visitors can't touch any of it.
 	if resp, _ := e.do(browser(), "PUT", "/v1/groups/weekend/github", api.LinkGitHubRequest{InstallationID: 100}); resp.StatusCode != 401 {
 		t.Fatalf("anonymous link: %d", resp.StatusCode)
-	}
-
-	// Uninstalling the app on GitHub unlinks the group.
-	body := []byte(`{"action":"deleted","installation":{"id":100,"account":{"login":"aisha-k","id":1000,"type":"User"}}}`)
-	mac := hmac.New(sha256.New, []byte("whsec"))
-	mac.Write(body)
-	req, _ := http.NewRequest("POST", e.url+"/webhooks/github", bytes.NewReader(body))
-	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	req.Header.Set("X-GitHub-Event", "installation")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != 204 {
-		t.Fatalf("webhook: %v %v", resp, err)
-	}
-	g = decodeAs[api.Group](t, expect(aisha, "GET", "/v1/groups/weekend", nil, 200))
-	if g.GitHub != nil {
-		t.Fatalf("still linked after uninstall: %+v", g.GitHub)
 	}
 }
 

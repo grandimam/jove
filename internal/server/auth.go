@@ -7,10 +7,12 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
-	"io"
+	"io/fs"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -119,6 +121,35 @@ func needsUser(r *http.Request) bool {
 // one-time setup code and returns it, so the operator can be told how to
 // finish setting up. Call it once before serving.
 func (s *Server) Init(ctx context.Context) (setupCode string, err error) {
+	code, err := s.initGitHub(ctx)
+	if err != nil {
+		return "", err
+	}
+	return code, s.writeSetupCode(code)
+}
+
+// writeSetupCode keeps Config.SetupCodeFile in step with the setup code:
+// the code while there is one, and no file once GitHub is connected. The
+// file is readable only by the person running the server, like its log.
+func (s *Server) writeSetupCode(code string) error {
+	path := s.cfg.SetupCodeFile
+	if path == "" {
+		return nil
+	}
+	if code == "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("removing the setup code file: %w", err)
+		}
+		return nil
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(code+"\n"), 0o600); err != nil {
+		return fmt.Errorf("writing the setup code file: %w", err)
+	}
+	return os.Rename(tmp, path)
+}
+
+func (s *Server) initGitHub(ctx context.Context) (setupCode string, err error) {
 	if s.cfg.Secrets == nil {
 		return "", nil // no secrets, no GitHub: dev mode or tests
 	}
@@ -138,8 +169,8 @@ func (s *Server) Init(ctx context.Context) (setupCode string, err error) {
 		s.setApp(&app)
 		return "", nil
 	}
-	// Keep the same code across restarts until it's used, so the operator
-	// isn't chasing a new one after every deploy.
+	// Keep the same code across restarts until it's used, so it doesn't
+	// change under whoever is setting up.
 	if sealed, ok, err := s.store.Setting(ctx, settingSealed); err != nil {
 		return "", err
 	} else if ok {
@@ -174,7 +205,7 @@ func (s *Server) setApp(app *github.App) {
 }
 
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
-	st := api.AuthStatus{SignedIn: s.actor(r).ID != 0, Dev: s.cfg.DevUser.ID != 0, Landing: s.cfg.Landing}
+	st := api.AuthStatus{SignedIn: s.actor(r).ID != 0, Dev: s.cfg.DevUser.ID != 0}
 	if app := s.githubApp(); app != nil {
 		st.Configured = true
 		st.AppSlug = app.Slug
@@ -403,6 +434,9 @@ func (s *Server) setupCreated(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.setApp(&app)
+	if err := s.writeSetupCode(""); err != nil {
+		s.log.Warn("setup is done, but the setup code file is still there", "err", err)
+	}
 	s.setupMu.Lock()
 	clear(s.setupSessions)
 	clear(s.setupStates)
@@ -410,30 +444,6 @@ func (s *Server) setupCreated(w http.ResponseWriter, r *http.Request) {
 	s.setCookie(w, setupCookie, "", -1)
 	s.log.Info("connected to GitHub", "app", app.Slug, "owner", app.Owner)
 	http.Redirect(w, r, "/?setup=done", http.StatusFound)
-}
-
-// webhook receives GitHub's events. Only verified deliveries are accepted;
-// for now they're logged, and pull request events will drive the review
-// loop.
-func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
-	app := s.githubApp()
-	if app == nil {
-		http.NotFound(w, r)
-		return
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 5<<20))
-	if err != nil {
-		s.replyError(w, http.StatusBadRequest, api.CodeBadRequest, "couldn't read the delivery")
-		return
-	}
-	if !github.VerifyWebhook(app.WebhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
-		s.replyError(w, http.StatusUnauthorized, api.CodeUnauthorized, "bad signature")
-		return
-	}
-	event := r.Header.Get("X-GitHub-Event")
-	s.log.Info("github webhook", "event", event, "delivery", r.Header.Get("X-GitHub-Delivery"))
-	s.handleWebhook(r.Context(), event, body)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) deviceStart(w http.ResponseWriter, r *http.Request) {

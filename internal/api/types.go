@@ -43,8 +43,7 @@ const (
 type AuthStatus struct {
 	Configured bool   `json:"configured"` // a GitHub App is connected
 	SignedIn   bool   `json:"signed_in"`
-	Dev        bool   `json:"dev"`     // local dev mode: everyone is one user
-	Landing    bool   `json:"landing"` // show the product's landing page to signed-out visitors
+	Dev        bool   `json:"dev"` // local dev mode: everyone is one user
 	AppSlug    string `json:"app_slug,omitempty"`
 	AppURL     string `json:"app_url,omitempty"`
 	InstallURL string `json:"install_url,omitempty"`
@@ -694,21 +693,12 @@ type CreateTaskRequest struct {
 	Priority string   `json:"priority,omitempty"` // defaults to normal
 }
 
+// Health is what GET /v1/health answers. The desktop app checks it to tell
+// a jove server from another program on the port.
 type Health struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
-	// Backups says whether the daily backups beside the server's database
-	// are keeping up: BackupsOK, BackupsStale or BackupsMissing. Left out
-	// when the server keeps none there (docs/operations.md).
-	Backups string `json:"backups,omitempty"`
 }
-
-// What Health.Backups can say.
-const (
-	BackupsOK      = "ok"      // the newest backup is under a day and a bit old
-	BackupsStale   = "stale"   // the newest backup is older than that
-	BackupsMissing = "missing" // there are no finished backups
-)
 
 // ClientHeader must accompany state-changing requests made with a session
 // cookie. Browsers can't add it to cross-site requests, so it stops CSRF.

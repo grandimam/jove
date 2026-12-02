@@ -1,13 +1,8 @@
 package server_test
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -33,9 +28,9 @@ type prEnv struct {
 	runner *client.Client
 }
 
-func newPREnv(t *testing.T) *prEnv {
+func newPREnv(t *testing.T, opts ...func(*server.Config)) *prEnv {
 	t.Helper()
-	e := &prEnv{authEnv: newAuthEnv(t)}
+	e := &prEnv{authEnv: newAuthEnv(t, opts...)}
 	e.setUp()
 	e.aisha = e.signIn(1, "/")
 	e.expect("POST", "/v1/groups", api.CreateGroupRequest{Handle: "weekend"}, http.StatusCreated)
@@ -104,26 +99,34 @@ func prState(state string) func(api.TaskDetail) bool {
 	return func(d api.TaskDetail) bool { return d.PR != nil && d.PR.State == state }
 }
 
-// webhook delivers a signed pull_request event about weekend-org/recipe-app.
-func (e *prEnv) prWebhook(action string, number int, merged bool) {
+// expectWatched checks the server follows exactly pull request #41, last
+// seen in state, or none at all with no state.
+func (e *prEnv) expectWatched(state ...string) {
 	e.t.Helper()
-	body, _ := json.Marshal(map[string]any{
-		"action": action, "number": number,
-		"pull_request": map[string]any{"number": number, "merged": merged, "state": "closed"},
-		"repository":   map[string]any{"id": e.gh.repoID(recipeRepo), "full_name": recipeRepo},
-		"installation": map[string]any{"id": 200},
-		"sender":       map[string]any{"id": 1, "login": "Aisha-K"},
-	})
-	mac := hmac.New(sha256.New, []byte("whsec"))
-	mac.Write(body)
-	req, _ := http.NewRequest("POST", e.url+"/webhooks/github", bytes.NewReader(body))
-	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	req.Header.Set("X-GitHub-Event", "pull_request")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusNoContent {
-		e.t.Fatalf("webhook: %v %v", resp, err)
+	prs, err := e.store.WatchedPRs(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
 	}
-	resp.Body.Close()
+	switch {
+	case len(state) == 0 && len(prs) == 0:
+	case len(state) == 1 && len(prs) == 1 && prs[0].Number == 41 && prs[0].State == state[0] &&
+		prs[0].Repo == recipeRepo && prs[0].InstallationID == 200:
+	default:
+		e.t.Fatalf("watched pull requests = %+v, want #41 %v", prs, state)
+	}
+}
+
+// onGitHub changes pull request number in weekend-org/recipe-app on GitHub
+// (merged ones by aisha-k, GitHub id 1), then has the server look, as its
+// background loop does every minute.
+func (e *prEnv) onGitHub(number int, state string, merged bool) {
+	e.t.Helper()
+	by := int64(0)
+	if merged {
+		by = 1
+	}
+	e.gh.setPull(recipeRepo, number, state, merged, by)
+	server.PollPRs(e.srv.Load(), context.Background())
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -270,12 +273,15 @@ func TestTaskToPullRequest(t *testing.T) {
 		}
 	})
 
-	// A pull request jove didn't open is ignored; merging jove's finishes the task.
-	e.prWebhook("closed", 7, true)
+	// While it's open, asking GitHub changes nothing; merging it finishes
+	// the task, and asking again after that changes nothing either.
+	server.PollPRs(e.srv.Load(), context.Background())
 	if d := e.task(1); d.Status != api.StatusReview {
-		t.Fatalf("someone else's merge moved the task to %s", d.Status)
+		t.Fatalf("an open pull request moved the task to %s", d.Status)
 	}
-	e.prWebhook("closed", 41, true)
+	e.onGitHub(41, "closed", true)
+	server.PollPRs(e.srv.Load(), context.Background())
+	e.expectWatched() // merged: nothing more can happen to it
 	d = e.task(1)
 	last := d.History[len(d.History)-1]
 	if d.Status != api.StatusDone || d.PR.State != api.PRMerged || last.Kind != "task.pr_merged" || last.Actor != "aisha-k" {
@@ -393,17 +399,20 @@ func TestClosedPullRequestFailsTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitFor(1, "the pull request to open", prState(api.PROpen))
+	e.expectWatched(api.PROpen)
 
-	e.prWebhook("closed", 41, false)
+	e.onGitHub(41, "closed", false)
+	// Still followed while the task is failed, in case it's reopened.
+	e.expectWatched(api.PRClosed)
 	d := e.task(1)
 	if d.Status != api.StatusFailed || d.PR.State != api.PRClosed || d.PR.Error != "the pull request was closed without merging" {
 		t.Fatalf("after close: %s, PR %+v", d.Status, d.PR)
 	}
-	e.prWebhook("reopened", 41, false)
+	e.onGitHub(41, "open", false)
 	if d := e.task(1); d.Status != api.StatusReview || d.PR.State != api.PROpen {
 		t.Fatalf("after reopen: %s, PR %+v", d.Status, d.PR)
 	}
-	e.prWebhook("closed", 41, false)
+	e.onGitHub(41, "closed", false)
 
 	// A retry keeps the old pull request until the next attempt opens its own,
 	// on a branch of its own.
@@ -733,10 +742,10 @@ func TestRequestChangesClosesTheOldPullRequest(t *testing.T) {
 	if prs, err := e.store.SupersededPRs(ctx); err != nil || len(prs) != 0 {
 		t.Fatalf("still superseded: %+v, %v", prs, err)
 	}
-	// GitHub's own closed event for it doesn't fail the requeued task.
-	e.prWebhook("closed", 41, false)
+	// Asking GitHub about it, now closed, doesn't fail the requeued task.
+	server.PollPRs(e.srv.Load(), context.Background())
 	if d := e.task(1); d.Status != api.StatusQueued {
-		t.Fatalf("the superseded PR's closed event moved the task to %s", d.Status)
+		t.Fatalf("the superseded PR being closed moved the task to %s", d.Status)
 	}
 
 	// The next attempt gets the feedback, and its PR replaces the old one.

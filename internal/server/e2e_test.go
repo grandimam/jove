@@ -16,6 +16,7 @@ import (
 	"jove.run/jove/internal/api"
 	"jove.run/jove/internal/runner"
 	"jove.run/jove/internal/runner/agents"
+	"jove.run/jove/internal/server"
 )
 
 // editAgent stands in for a coding agent: it edits the clone it's given the
@@ -70,9 +71,10 @@ func (a *editAgent) Run(ctx context.Context, job agents.Job, log io.Writer) (age
 
 // TestRunnerToMergedPullRequest runs the whole loop with the real pieces: the
 // server, the runner cloning over HTTP with git, an agent editing the clone,
-// jove opening the pull request, and GitHub's merge webhook finishing the task.
+// jove opening the pull request, and jove noticing the merge on GitHub,
+// which finishes the task.
 func TestRunnerToMergedPullRequest(t *testing.T) {
-	e := newPREnv(t)
+	e := newPREnv(t, func(c *server.Config) { c.PRPoll = 20 * time.Millisecond })
 	e.gh.hostRepo(t, recipeRepo, map[string]string{
 		"README.md":        "# recipe-app\n",
 		"old.txt":          "remove me\n",
@@ -155,8 +157,9 @@ func TestRunnerToMergedPullRequest(t *testing.T) {
 		}
 	})
 
-	// Merging on GitHub finishes the task.
-	e.prWebhook("closed", d.PR.Number, true)
+	// Merging on GitHub finishes the task, once the server's next look
+	// sees it.
+	e.gh.setPull(recipeRepo, d.PR.Number, "closed", true, 1)
 	e.waitFor(1, "the task to be done", func(d api.TaskDetail) bool { return d.Status == api.StatusDone })
 	if !strings.Contains(out.String(), "✓ done weekend/recipe-app#1") {
 		t.Errorf("runner output:\n%s", out.String())

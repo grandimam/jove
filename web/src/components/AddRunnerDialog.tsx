@@ -56,7 +56,7 @@ export function AddRunnerDialog({
               <CopyCommand wrap command="curl -fsSL https://jove.grandimam.dev/install.sh | sh" />
             </Step>
             <Step n={2} title="Sign in from this machine">
-              <CopyCommand wrap command={`jove login --server ${location.origin}`} />
+              <CopyCommand wrap command="jove login" />
             </Step>
             <Step n={3} title="Choose your agent">
               <AgentPicker agent={agent} setAgent={setAgent} />
@@ -65,6 +65,10 @@ export function AddRunnerDialog({
               <SandboxNote />
               <TrustSwitch trust={trust} setTrust={setTrust} />
               <CopyCommand wrap command={start} />
+              <p className="text-xs text-muted-foreground">
+                Each runner works on one task at a time. For more at once, start another in a new terminal with a name
+                of its own, like <code className="font-mono whitespace-nowrap">--name second</code>.
+              </p>
             </Step>
           </ol>
         )}
@@ -101,8 +105,10 @@ function StartHere({
     if (!desktop || !target) return
     setStarting(true)
     try {
-      await desktop.startRunner({ project: target, agent, trustTasks: trust })
-      toast.success(`Runner starting for ${target}`, { description: "It shows in the menu bar, and keeps going with the window closed." })
+      const r = await desktop.startRunner({ project: target, agent, trustTasks: trust })
+      toast.success(`Runner ${r.name} starting for ${target}`, {
+        description: "It shows in the menu bar, and keeps going with the window closed. Add more to work on several tasks at once.",
+      })
       onStarted()
     } catch (err) {
       toast.error("Couldn't start the runner", { description: desktopError(err) })

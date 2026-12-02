@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { desktopError, getDesktop, localRunnerStatus, type LocalRunner } from "./desktop"
 
-const runner: LocalRunner = { project: "alice/app", agent: "claude", trustTasks: false, name: "laptop-alice-app", state: "running" }
+const runner: LocalRunner = { name: "laptop-alice-app", project: "alice/app", agent: "claude", trustTasks: false, state: "running" }
 
 describe("desktop", () => {
   it("isn't there in a browser", () => {

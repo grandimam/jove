@@ -3,10 +3,11 @@ import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import path from "node:path"
 import { type Jove, type ServerRunner, lastLine } from "./jove"
-import { runnerName, serverRunnerName, validAgent, validProject } from "./naming"
+import { runnerName, serverRunnerName, validAgent, validProject, validRunnerName } from "./naming"
 import type { LocalRunner, StartOptions } from "./types"
 
 // The runners this computer remembers, restarted when the app opens.
+// Settings saved before a project could have several have no names.
 export interface RunnerStore {
   load(): StartOptions[]
   save(runners: StartOptions[]): void
@@ -23,8 +24,9 @@ const POLL_MS = 10_000
 const STOP_GRACE_MS = 15_000 // a stopping runner hands its task back first
 const TAIL_LINES = 20
 
-// RunnerManager runs one `jove runner start` per project and keeps track of
-// it. It emits "changed" with the runners whenever one changes.
+// RunnerManager runs one `jove runner start` per runner, any number per
+// project, and keeps track of them by name. It emits "changed" with the
+// runners whenever one changes.
 export class RunnerManager extends EventEmitter {
   private readonly entries = new Map<string, Entry>()
   private pollTimer?: NodeJS.Timeout
@@ -39,81 +41,99 @@ export class RunnerManager extends EventEmitter {
       // signIn signs this computer in, with your approval; the app shows
       // the approval page in its window.
       signIn: () => Promise<void>
+      // ready waits for the local server, which runners connect to; it
+      // fails if the server couldn't start.
+      ready?: () => Promise<void>
     },
   ) {
     super()
   }
 
   list(): LocalRunner[] {
-    return [...this.entries.values()].map(({ project, agent, trustTasks, name, state, error, current }) => ({
-      project,
-      agent,
-      trustTasks,
-      name,
-      state,
-      ...(error ? { error } : {}),
-      ...(current ? { current } : {}),
-    }))
+    return [...this.entries.values()].map(view)
   }
 
   // restore starts the runners remembered from last time.
   restore(): void {
     for (const r of this.opts.store.load()) {
-      if (validProject(r.project) && validAgent(r.agent)) void this.start(r)
+      if (!validProject(r.project) || !validAgent(r.agent)) continue
+      const name = validRunnerName(r.name) ? r.name : runnerName(this.opts.host, r.project)
+      if (!this.entries.has(name)) void this.start({ ...r, name }).catch(() => {})
     }
   }
 
-  async start(o: StartOptions): Promise<void> {
+  // start starts a runner: the one named, again, or else one more for the
+  // project. It resolves once the runner's process is up.
+  async start(o: StartOptions): Promise<LocalRunner> {
     if (!validProject(o.project)) throw new Error(`"${o.project}" isn't a project; it should look like owner/name`)
     if (!validAgent(o.agent)) throw new Error(`unknown agent "${o.agent}"`)
-    const old = this.entries.get(o.project)
-    if (old) {
-      const same = old.agent === o.agent && old.trustTasks === !!o.trustTasks
-      if (same && !old.forget && old.state !== "failed" && old.state !== "stopping") return
-      await this.stop(o.project) // failed, stopping, or started again with other settings
+    if (o.name !== undefined && !validRunnerName(o.name)) throw new Error(`"${o.name}" isn't a runner name`)
+    let name = o.name
+    if (name) {
+      const old = this.entries.get(name)
+      if (old) {
+        if (old.project !== o.project) throw new Error(`runner ${name} works on ${old.project}, not ${o.project}`)
+        const same = old.agent === o.agent && old.trustTasks === !!o.trustTasks
+        if (same && !old.forget && old.state !== "failed" && old.state !== "stopping") return view(old)
+        await this.stop(name) // failed, stopping, or started again with other settings
+      }
+    } else {
+      name = this.freeName(o.project)
     }
     const entry: Entry = {
+      name,
       project: o.project,
       agent: o.agent,
       trustTasks: !!o.trustTasks,
-      name: runnerName(this.opts.host, o.project),
       state: "starting",
       tail: [],
       forget: false,
     }
-    this.entries.set(o.project, entry)
+    this.entries.set(name, entry)
     this.remember()
     this.changed()
 
     try {
+      await this.opts.ready?.()
       await this.ensureSignedIn()
     } catch (err) {
-      return this.fail(entry, (err as Error).message)
+      this.fail(entry, (err as Error).message)
+      return view(entry)
     }
-    if (this.entries.get(o.project) === entry && entry.state === "starting") this.spawn(entry)
+    if (this.entries.get(name) === entry && entry.state === "starting") this.spawn(entry)
+    return view(entry)
   }
 
   // stop stops a runner for good: it hands its task back and isn't started
   // again when the app opens.
-  async stop(project: string): Promise<void> {
-    const entry = this.entries.get(project)
+  async stop(name: string): Promise<void> {
+    const entry = this.entries.get(name)
     if (!entry) return
     entry.forget = true
     this.remember()
     await this.terminate(entry)
-    if (this.entries.get(project) === entry) this.entries.delete(project)
+    if (this.entries.get(name) === entry) this.entries.delete(name)
     this.changed()
   }
 
   // stopAll stops every runner for quitting; they start again next time.
   async stopAll(): Promise<void> {
-    clearInterval(this.pollTimer)
+    clearTimeout(this.pollTimer)
     await Promise.all([...this.entries.values()].map((e) => this.terminate(e)))
   }
 
-  logPath(project: string): string | undefined {
-    const entry = this.entries.get(project)
+  logPath(name: string): string | undefined {
+    const entry = this.entries.get(name)
     return entry && path.join(this.opts.logDir, `${entry.name}.log`)
+  }
+
+  // freeName is the first of the project's names no runner here has: the
+  // project's first runner keeps the name it always had.
+  private freeName(project: string): string {
+    for (let slot = 1; ; slot++) {
+      const name = runnerName(this.opts.host, project, slot)
+      if (!this.entries.has(name)) return name
+    }
   }
 
   private async ensureSignedIn(): Promise<void> {
@@ -169,7 +189,7 @@ export class RunnerManager extends EventEmitter {
     entry.proc = undefined
     entry.log?.end()
     entry.log = undefined
-    if (entry.forget || entry.state === "stopping" || this.entries.get(entry.project) !== entry) return
+    if (entry.forget || entry.state === "stopping" || this.entries.get(entry.name) !== entry) return
     // The runner retries when the server can't be reached, so it exits only
     // for a reason worth showing: signed out, replaced by a runner with the
     // same name, or a setup problem such as the agent not being installed.
@@ -177,7 +197,7 @@ export class RunnerManager extends EventEmitter {
   }
 
   private fail(entry: Entry, error: string) {
-    if (this.entries.get(entry.project) !== entry) return
+    if (this.entries.get(entry.name) !== entry) return
     entry.state = "failed"
     entry.error = error
     entry.current = undefined
@@ -203,7 +223,9 @@ export class RunnerManager extends EventEmitter {
 
   private remember() {
     this.opts.store.save(
-      [...this.entries.values()].filter((e) => !e.forget).map(({ project, agent, trustTasks }) => ({ project, agent, trustTasks })),
+      [...this.entries.values()]
+        .filter((e) => !e.forget)
+        .map(({ name, project, agent, trustTasks }) => ({ name, project, agent, trustTasks })),
     )
   }
 
@@ -247,4 +269,8 @@ export class RunnerManager extends EventEmitter {
     }
     if (changed) this.changed()
   }
+}
+
+function view({ name, project, agent, trustTasks, state, error, current }: Entry): LocalRunner {
+  return { name, project, agent, trustTasks, state, ...(error ? { error } : {}), ...(current ? { current } : {}) }
 }

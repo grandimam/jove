@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
 
-// Motion shared by the landing page and the app: content that rises into
-// place as it comes into view, and the orbit motif behind a page's heading.
-// Both stay still for people who ask for reduced motion (index.css).
+// Motion for the app: content that rises into place as it comes into view,
+// and the orbit motif behind a page's heading. Both stay still for people
+// who ask for reduced motion (index.css).
 
-export const EASE = "cubic-bezier(0.2, 0.7, 0.2, 1)"
 export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
 export function useInView<T extends HTMLElement>(threshold = 0.2) {

@@ -228,9 +228,9 @@ function RunnersSection() {
     <SidebarGroup className="mt-auto">
       <SidebarGroupLabel>
         <span>Your runners</span>
-        {list.length > 0 && <span className="ml-auto tabular-nums">{online}/{list.length}</span>}
+        {list.length > 0 && <span className="ml-1.5 tabular-nums">{online}/{list.length}</span>}
       </SidebarGroupLabel>
-      <SidebarGroupAction title="Add a runner" onClick={() => setAdding(true)} className={list.length > 0 ? "hidden" : undefined}>
+      <SidebarGroupAction title="Add a runner" onClick={() => setAdding(true)}>
         <Plus /> <span className="sr-only">Add a runner</span>
       </SidebarGroupAction>
       <SidebarMenu>

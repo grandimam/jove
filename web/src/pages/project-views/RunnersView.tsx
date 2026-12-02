@@ -119,7 +119,8 @@ export function RunnersView() {
 }
 
 // ThisComputer lists the runners the desktop app runs for this project on
-// this computer, with what only it can do: stop them, or read their log.
+// this computer, one or several, with what only it can do: stop them, or
+// read their log.
 function ThisComputer({ project }: { project: string }) {
   const local = useLocalRunners().filter((r) => r.project === project)
   const desktop = getDesktop()
@@ -144,19 +145,21 @@ function ThisComputer({ project }: { project: string }) {
               {localRunnerStatus(r)}
             </span>
             <span className="flex gap-1.5">
-              <Button size="sm" variant="ghost" onClick={act("open the log", () => desktop.showLog(r.project))}>
+              <Button size="sm" variant="ghost" onClick={act("open the log", () => desktop.showLog(r.name))}>
                 Log
               </Button>
               {r.state === "failed" && (
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={act("start the runner", () => desktop.startRunner({ project: r.project, agent: r.agent, trustTasks: r.trustTasks }))}
+                  onClick={act("start the runner", () =>
+                    desktop.startRunner({ project: r.project, agent: r.agent, trustTasks: r.trustTasks, name: r.name }).then(() => {}),
+                  )}
                 >
                   Start again
                 </Button>
               )}
-              <Button size="sm" variant="outline" disabled={r.state === "stopping"} onClick={act("stop the runner", () => desktop.stopRunner(r.project))}>
+              <Button size="sm" variant="outline" disabled={r.state === "stopping"} onClick={act("stop the runner", () => desktop.stopRunner(r.name))}>
                 {r.state === "failed" ? "Remove" : "Stop"}
               </Button>
             </span>

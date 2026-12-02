@@ -1,4 +1,5 @@
-// Package server is the jove HTTP API: what runs at jove.run.
+// Package server is the jove HTTP API: the local server the desktop app,
+// the CLI and runners talk to on this machine.
 package server
 
 import (
@@ -28,9 +29,13 @@ type Config struct {
 	Version string
 	Log     *slog.Logger
 
-	// PublicURL is where people reach this server, e.g. https://jove.run.
-	// GitHub sends sign-ins back to it.
+	// PublicURL is where this machine reaches the server, e.g.
+	// http://localhost:7070. GitHub sends sign-ins back to it.
 	PublicURL string
+	// SetupCodeFile, if set, is where Init also writes the one-time setup
+	// code, so the desktop app that started the server can fill it in. It's
+	// removed once GitHub is connected.
+	SetupCodeFile string
 	// Secrets encrypts what's kept at rest. Without it, GitHub sign-in and
 	// setup are off.
 	Secrets *secrets.Box
@@ -38,18 +43,16 @@ type Config struct {
 	GitHub *github.Client
 
 	// DevUser, if set, is who every request without credentials acts as:
-	// local development without GitHub. Never set it on a public server.
+	// local development without GitHub.
 	DevUser store.User
 
 	// Web serves the browser UI; nil serves none.
 	Web http.Handler
-	// Landing shows signed-out visitors the product's landing page instead of
-	// a bare sign-in screen. On for jove.run; self-hosted servers leave it off.
-	Landing bool
 
 	Lease       time.Duration // how long a claim lasts without a heartbeat (default 60s)
 	MaxExpiries int           // lease expiries before a task fails (default 3)
 	MaxWait     time.Duration // longest a runner's poll is held open (default 30s)
+	PRPoll      time.Duration // how often to ask GitHub about open pull requests (default 60s)
 }
 
 type Server struct {
@@ -59,7 +62,6 @@ type Server struct {
 	gh      *github.Client
 	handler http.Handler
 	hub     hub
-	backups *backupCheck
 
 	appMu    sync.RWMutex
 	app      *github.App // nil until GitHub is connected
@@ -87,6 +89,9 @@ func New(cfg Config) *Server {
 	if cfg.MaxWait <= 0 {
 		cfg.MaxWait = 30 * time.Second
 	}
+	if cfg.PRPoll <= 0 {
+		cfg.PRPoll = time.Minute
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
@@ -101,7 +106,6 @@ func New(cfg Config) *Server {
 		setupSessions: map[string]time.Time{}, setupStates: map[string]time.Time{},
 		publishWake: make(chan struct{}, 1), publishBackoff: 2 * time.Second, inline: defaultInline,
 		stopping: make(chan struct{}),
-		backups:  newBackupCheck(cfg.Store.Path(), cfg.Log),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
@@ -115,7 +119,6 @@ func New(cfg Config) *Server {
 	mux.HandleFunc("POST /v1/setup/verify", s.setupVerify)
 	mux.HandleFunc("POST /v1/setup/manifest", s.setupManifest)
 	mux.HandleFunc("GET /setup/github/created", s.setupCreated)
-	mux.HandleFunc("POST /webhooks/github", s.webhook)
 	mux.HandleFunc("GET /github/installed", s.githubInstalled)
 	mux.HandleFunc("GET /v1/github/installations", s.listInstallations)
 	mux.HandleFunc("PUT /v1/groups/{group}/github", s.linkGroupGitHub)
@@ -195,6 +198,12 @@ func (s *Server) Run(ctx context.Context) {
 		s.publishLoop(ctx)
 	}()
 	defer func() { <-published }()
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		s.prLoop(ctx)
+	}()
+	defer func() { <-followed }()
 	every := min(max(s.cfg.Lease/4, 50*time.Millisecond), 5*time.Second)
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -223,7 +232,7 @@ func (s *Server) Run(ctx context.Context) {
 func (s *Server) Stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	s.reply(w, http.StatusOK, api.Health{Status: "ok", Version: s.cfg.Version, Backups: s.backups.Status(time.Now())})
+	s.reply(w, http.StatusOK, api.Health{Status: "ok", Version: s.cfg.Version})
 }
 
 func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {

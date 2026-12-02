@@ -1,8 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { ArrowRight, Check, Loader2 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useLocation } from "react-router"
-import { LandingPage } from "@/pages/LandingPage"
 import { Logo } from "@/components/Logo"
 import { ErrorState } from "@/components/states"
 import { Button } from "@/components/ui/button"
@@ -13,9 +12,8 @@ import { keys, useAuthStatus } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 
 // AuthGate shows the app to signed-in people. Signed-out visitors get the
-// landing page at / (on jove.run), the one-time setup page until a GitHub App
-// is connected (at /setup, or anywhere on a server without a landing page),
-// and otherwise the sign-in page.
+// one-time setup page until a GitHub App is connected, and the sign-in page
+// after that.
 export function AuthGate({ children }: { children: ReactNode }) {
   const status = useAuthStatus()
   const { pathname } = useLocation()
@@ -35,7 +33,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   const s = status.data
   if (s.dev || s.signed_in) return <>{children}</>
-  if (pathname === "/" && s.landing) return <LandingPage />
   if (pathname === "/" || pathname === "/setup" || pathname.startsWith("/activate")) {
     return s.configured ? <SignInPage /> : <SetupPage />
   }
@@ -67,7 +64,7 @@ function SignInPage() {
     <Shell>
       <h1 className="mt-6 text-center text-lg font-semibold tracking-tight">Sign in to jove</h1>
       <p className="mt-1 text-center text-muted-foreground">
-        {justSetUp ? "GitHub is connected. Sign in to start your first group." : "Pool your group's coding agents."}
+        {justSetUp ? "GitHub is connected. Sign in to start your first group." : "Your coding agents, on your machine."}
       </p>
       <Button asChild className="mt-6 h-10 w-full">
         <a href={`/auth/github/login?return_to=${encodeURIComponent(back)}`}>
@@ -83,27 +80,28 @@ function SignInPage() {
 }
 
 // SetupPage connects a GitHub App: prove you run this server with the setup
-// code from its log, name the app, and GitHub creates it in one click.
+// code from its log, name the app, and GitHub creates it in one click. The
+// desktop app, which started the server, opens /setup?code=… with the code,
+// so the first step is done for you.
 function SetupPage() {
   const qc = useQueryClient()
-  const [code, setCode] = useState("")
+  const { search } = useLocation()
+  const given = new URLSearchParams(search).get("code") ?? ""
+  const [code, setCode] = useState(given)
   const [verified, setVerified] = useState(false)
-  // jove.run → "jove-run"; localhost → "jove-localhost". Names are unique across GitHub.
-  const [name, setName] = useState(() => {
-    const host = location.hostname.toLowerCase().replace(/[^a-z0-9.-]/g, "")
-    return (host.includes(".") ? host.replace(/\./g, "-") : `jove-${host || "app"}`).slice(0, 34)
-  })
+  // App names are unique across all of GitHub, and every jove runs on
+  // localhost, so the suggestion gets a random suffix: "jove-k3x9qa".
+  const [name, setName] = useState(defaultAppName)
   const [owner, setOwner] = useState<"me" | "org">("me")
   const [org, setOrg] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
 
-  async function verify(e: React.FormEvent) {
-    e.preventDefault()
+  async function check(c: string) {
     setBusy(true)
     setError("")
     try {
-      await api.setupVerify(code)
+      await api.setupVerify(c)
       setVerified(true)
     } catch (err) {
       setError((err as Error).message)
@@ -111,6 +109,19 @@ function SetupPage() {
       setBusy(false)
     }
   }
+
+  function verify(e: React.FormEvent) {
+    e.preventDefault()
+    void check(code)
+  }
+
+  // A code that came with the page is checked straight away, once.
+  const checkedGiven = useRef(false)
+  useEffect(() => {
+    if (!given || checkedGiven.current) return
+    checkedGiven.current = true
+    void check(given)
+  }, [given])
 
   async function create(e: React.FormEvent) {
     e.preventDefault()
@@ -146,7 +157,7 @@ function SetupPage() {
           {!verified && (
             <form onSubmit={verify} className="grid gap-2">
               <p className="text-xs text-muted-foreground">
-                The server printed it when it started. It proves you run this server.
+                The server printed it in its log when it started. It proves you run this server.
               </p>
               <Input
                 autoFocus
@@ -207,6 +218,12 @@ function SetupPage() {
       {error && <p className="mt-4 text-center text-sm text-destructive">{error}</p>}
     </Shell>
   )
+}
+
+function defaultAppName(): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+  const bytes = crypto.getRandomValues(new Uint8Array(6))
+  return "jove-" + Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("")
 }
 
 function Step({ n, done, title, muted, children }: { n: number; done: boolean; title: string; muted?: boolean; children?: ReactNode }) {

@@ -1,4 +1,4 @@
-// What the window may show. It shows the jove server, and GitHub for
+// What the window may show. It shows the local jove server, and GitHub for
 // signing in and installing the jove GitHub App, which redirect back to the
 // server. Everything else, such as a pull request's page, opens in your
 // browser instead.
@@ -14,14 +14,6 @@ export function allowedInWindow(url: string, serverOrigin: string): boolean {
 export function openableExternally(url: string): boolean {
   const u = parse(url)
   return !!u && (u.protocol === "https:" || u.protocol === "http:")
-}
-
-// normalizeServer turns a server address into its origin:
-// "https://jove.run/" → "https://jove.run".
-export function normalizeServer(server: string): string {
-  const u = parse(server)
-  if (!u || (u.protocol !== "https:" && u.protocol !== "http:")) throw new Error(`"${server}" isn't a jove server address`)
-  return u.origin
 }
 
 function parse(url: string): URL | undefined {

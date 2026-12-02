@@ -1,19 +1,17 @@
 // Package github is the small slice of GitHub's API jove uses: the App
-// manifest flow, user sign-in (OAuth for GitHub Apps), webhooks,
-// installation tokens, and building commits and pull requests.
+// manifest flow, user sign-in (OAuth for GitHub Apps), installation
+// tokens, and building commits and pull requests.
 package github
 
 import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -47,14 +45,13 @@ func New() *Client {
 
 // App is a registered GitHub App's identity and credentials.
 type App struct {
-	ID            int64  `json:"id"`
-	Slug          string `json:"slug"`
-	HTMLURL       string `json:"html_url"`
-	ClientID      string `json:"client_id"`
-	ClientSecret  string `json:"client_secret"`
-	WebhookSecret string `json:"webhook_secret"`
-	PEM           string `json:"pem"`
-	Owner         string `json:"owner"` // login of the account that owns it
+	ID           int64  `json:"id"`
+	Slug         string `json:"slug"`
+	HTMLURL      string `json:"html_url"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	PEM          string `json:"pem"`
+	Owner        string `json:"owner"` // login of the account that owns it
 }
 
 // Manifest describes the App jove asks GitHub to create.
@@ -62,14 +59,12 @@ type Manifest struct {
 	Name               string            `json:"name"`
 	URL                string            `json:"url"`
 	Description        string            `json:"description"`
-	HookAttributes     map[string]any    `json:"hook_attributes"`
 	RedirectURL        string            `json:"redirect_url"`
 	CallbackURLs       []string          `json:"callback_urls"`
 	SetupURL           string            `json:"setup_url"`
 	SetupOnUpdate      bool              `json:"setup_on_update"`
 	Public             bool              `json:"public"`
 	DefaultPermissions map[string]string `json:"default_permissions"`
-	DefaultEvents      []string          `json:"default_events"`
 }
 
 // JoveManifest is the App jove needs, served from publicURL. Sign-in itself
@@ -77,24 +72,25 @@ type Manifest struct {
 // that covers working on repositories: creating repos (administration), code
 // and branches (contents), and pull requests. GitHub rejects account-level
 // permissions such as email_addresses in a manifest, so there are none.
+//
+// It has no webhook: jove runs on localhost, where GitHub can't deliver
+// one, so the server asks GitHub about its pull requests instead.
 func JoveManifest(name, publicURL string) Manifest {
 	return Manifest{
-		Name:           name,
-		URL:            publicURL,
-		Description:    "Pool your group's coding agents. Everyone brings their own; jove hands out the work.",
-		HookAttributes: map[string]any{"url": publicURL + "/webhooks/github", "active": true},
-		RedirectURL:    publicURL + "/setup/github/created",
-		CallbackURLs:   []string{publicURL + "/auth/github/callback"},
-		SetupURL:       publicURL + "/github/installed",
-		SetupOnUpdate:  true,
-		Public:         true,
+		Name:          name,
+		URL:           publicURL,
+		Description:   "Your coding agents, on your machine. jove queues the work and opens the pull requests.",
+		RedirectURL:   publicURL + "/setup/github/created",
+		CallbackURLs:  []string{publicURL + "/auth/github/callback"},
+		SetupURL:      publicURL + "/github/installed",
+		SetupOnUpdate: true,
+		Public:        true,
 		DefaultPermissions: map[string]string{
 			"administration": "write",
 			"contents":       "write",
 			"pull_requests":  "write",
 			"metadata":       "read",
 		},
-		DefaultEvents: []string{"pull_request", "repository"},
 	}
 }
 
@@ -207,22 +203,6 @@ type User struct {
 func (c *Client) User(ctx context.Context, accessToken string) (User, error) {
 	var u User
 	return u, c.api(ctx, http.MethodGet, "/user", accessToken, nil, &u)
-}
-
-// VerifyWebhook checks a delivery's X-Hub-Signature-256 against the App's
-// webhook secret.
-func VerifyWebhook(secret string, body []byte, signature string) bool {
-	sig, ok := strings.CutPrefix(signature, "sha256=")
-	if !ok || secret == "" {
-		return false
-	}
-	want, err := hex.DecodeString(sig)
-	if err != nil {
-		return false
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	return hmac.Equal(mac.Sum(nil), want)
 }
 
 // Error is a non-2xx response from the GitHub API.
@@ -721,9 +701,11 @@ func (c *Client) MoveBranch(ctx context.Context, token string, repoID int64, bra
 
 // PullRequest is a pull request as jove uses it.
 type PullRequest struct {
-	Number  int    `json:"number"`
-	HTMLURL string `json:"html_url"`
-	State   string `json:"state"` // open or closed
+	Number   int    `json:"number"`
+	HTMLURL  string `json:"html_url"`
+	State    string `json:"state"`  // open or closed
+	Merged   bool   `json:"merged"` // only in a single pull request's response
+	MergedBy *User  `json:"merged_by,omitempty"`
 }
 
 // NewPullRequest is a pull request to open.
@@ -739,6 +721,12 @@ type NewPullRequest struct {
 func (c *Client) CreatePull(ctx context.Context, token string, repoID int64, pr NewPullRequest) (PullRequest, error) {
 	var out PullRequest
 	return out, c.api(ctx, http.MethodPost, repoPath(repoID)+"/pulls", token, pr, &out)
+}
+
+// GetPull reads one pull request, including whether it was merged.
+func (c *Client) GetPull(ctx context.Context, token string, repoID int64, number int) (PullRequest, error) {
+	var out PullRequest
+	return out, c.api(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d", repoPath(repoID), number), token, nil, &out)
 }
 
 // ClosePull closes a pull request without merging it. GitHub refuses (422)

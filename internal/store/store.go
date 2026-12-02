@@ -62,7 +62,6 @@ type User struct {
 
 type Store struct {
 	db           *sql.DB
-	path         string  // "" for a :memory: database
 	keep         *sql.DB // holds a :memory: database open; nil for a file
 	now          func() time.Time
 	onlineWindow time.Duration
@@ -106,8 +105,6 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			s.Close()
 			return nil, fmt.Errorf("opening a memory database: %w", err)
 		}
-	} else {
-		s.path = path
 	}
 	if err := s.migrate(ctx); err != nil {
 		s.Close()
@@ -123,9 +120,6 @@ func (s *Store) Close() error {
 	}
 	return err
 }
-
-// Path is the database's file, or "" for a :memory: database.
-func (s *Store) Path() string { return s.path }
 
 // SetClock replaces the store's clock, which decides timestamps, leases and
 // daily caps. Tests use it to move time along; set it before using the store.

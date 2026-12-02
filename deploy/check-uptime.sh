@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Checks the public installation site and its TLS certificate. Set
-# UPTIME_MODE=server to check a self-hosted application's API, sign-in and
-# backups too. A failed check
-# is retried once after a pause, so a single blip doesn't count as an outage.
+# Checks the public installation site: its home page, its TLS certificate
+# and the installer. A failed check is retried once after a pause, so a
+# single blip doesn't count as an outage.
 #
 #   make uptime                          check and print the results
 #   ./deploy/check-uptime.sh --issues    ...then open, update or close the alert issue
@@ -14,7 +13,6 @@
 #
 # Settings, from the environment:
 #   UPTIME_URL          the site to check (https://jove.grandimam.dev)
-#   UPTIME_MODE         site (default), or server for a self-hosted app
 #   UPTIME_TIMEOUT      seconds each request may take (10)
 #   UPTIME_RETRY_DELAY  seconds to wait before retrying failed checks (30)
 #   UPTIME_CERT_DAYS    fail when the certificate expires within this many days (14)
@@ -90,17 +88,6 @@ to_epoch() {
 
 # Each check sets detail, saying what it found, and fails if something's wrong.
 
-check_health() {
-	local url=$base/v1/health
-	get health "$url" || return 1
-	if ! grep -q '"status":"ok"' "$tmp/health"; then
-		detail="$url didn't say \"status\":\"ok\": $(snippet "$tmp/health")"
-		return 1
-	fi
-	version=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$tmp/health")
-	detail="ok in ${secs}s, version ${version:-unknown}"
-}
-
 check_home() {
 	get home "$base/" || return 1
 	case "$ctype" in
@@ -112,20 +99,6 @@ check_home() {
 		return 1
 	fi
 	detail="HTML in ${secs}s"
-}
-
-check_auth() {
-	local url=$base/v1/auth/status
-	get auth "$url" || return 1
-	if grep -q '"configured":true' "$tmp/auth"; then
-		detail="connected"
-	elif grep -q '"configured":false' "$tmp/auth"; then
-		detail="GitHub sign-in isn't connected (\"configured\":false), so nobody can sign in; set it up again at $base/setup"
-		return 1
-	else
-		detail="$url didn't say whether GitHub is configured: $(snippet "$tmp/auth")"
-		return 1
-	fi
 }
 
 check_tls() {
@@ -169,38 +142,10 @@ check_install() {
 	detail="a shell script, $(wc -c <"$tmp/install" | tr -d ' ') bytes"
 }
 
-check_backups() {
-	local url=$base/v1/health backups
-	get backups "$url" || return 1
-	backups=$(sed -n 's/.*"backups":"\([^"]*\)".*/\1/p' "$tmp/backups")
-	case "$backups" in
-	ok) detail="the newest backup is under 26 hours old" ;;
-	"") detail="not reported: the server keeps no backups beside its database, or predates this check" ;;
-	stale)
-		detail="the newest backup is over 26 hours old, so the daily backup is failing; see journalctl -u jove-backup on the host"
-		return 1
-		;;
-	missing)
-		detail="there are no finished backups; see journalctl -u jove-backup on the host"
-		return 1
-		;;
-	*)
-		detail="$url said \"backups\":\"$backups\", which this check doesn't know"
-		return 1
-		;;
-	esac
-}
-
-names=(health home auth tls install backups)
-titles=("API health" "home page" "GitHub sign-in" "TLS certificate" "install.sh" "backups")
-case "${UPTIME_MODE:-site}" in
-site) names=(home tls install); titles=("home page" "TLS certificate" "install.sh") ;;
-server) ;;
-*) echo 'UPTIME_MODE must be site or server' >&2; exit 2 ;;
-esac
+names=(home tls install)
+titles=("home page" "TLS certificate" "install.sh")
 status=()
 details=()
-version=""
 
 # say LINE: print LINE and keep it for the workflow's job summary.
 say() { printf '%s\n' "$1" | tee -a "$tmp/report"; }
@@ -298,7 +243,6 @@ if [ ${#failed[@]} -gt 0 ]; then
 			echo "- **${titles[$i]}**: $(md "${details[$i]}")"
 		done
 		echo
-		[ -n "$version" ] && echo "The API reports version $version."
 		[ -n "$run_url" ] && echo "Run: $run_url"
 		if [ -z "$issue" ]; then
 			echo
@@ -320,6 +264,6 @@ if [ -n "$issue" ]; then
 	minutes=$((($(date +%s) - opened + 30) / 60))
 	[ "$minutes" -eq 1 ] && unit=minute || unit=minutes
 	gh_write issue close "$issue" --reason completed \
-		--comment "Back up after $minutes $unit: all checks passed at $now${version:+, running $version}.${run_url:+ Run: $run_url}" || exit 2
+		--comment "Back up after $minutes $unit: all checks passed at $now.${run_url:+ Run: $run_url}" || exit 2
 fi
 exit 0

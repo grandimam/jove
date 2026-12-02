@@ -2,6 +2,11 @@
 
 This is the target design. The roadmap in the README tracks what is built so far.
 
+Everything runs on one computer: the jove server, listening only on a
+loopback address, and any number of runners. On a Mac the desktop app starts
+the server and the runners; from a terminal they're `jove server` and
+`jove runner start`.
+
 ## The one rule: pool the work, never the credentials
 
 A group's members each bring their own agent and their own subscription.
@@ -32,16 +37,16 @@ with hard spending caps.
 | **group** | People working together (`weekend-hackers`). Has members with roles. |
 | **project** | A repo and its task board, owned by a group or a user (`weekend-hackers/recipe-app`). |
 | **task** | A unit of work with a spec, numbered per project (`recipe-app#42`). |
-| **runner** | The `jove runner` process on a member's machine that claims and runs tasks. |
+| **runner** | A `jove runner` process that claims and runs tasks, one at a time. A project can have several. |
 
-Users and groups share one namespace of handles, so `jove.run/<handle>`
-always resolves to exactly one thing.
+Users and groups share one namespace of handles, so `/<handle>` always
+resolves to exactly one thing.
 
 ## Runners find the server, not the other way round
 
-Members' machines sit behind NAT and firewalls, change IP addresses and go to
-sleep. So the server never connects to a runner. Each runner connects out
-over HTTPS and long-polls:
+The server never connects to a runner. Each runner connects to the server
+on localhost and long-polls, so runners are plain processes you start and
+stop whenever you like, as many as you like:
 
 ```
  runner                                server
@@ -60,9 +65,8 @@ over HTTPS and long-polls:
 - A task canceled while running is reported to the runner on its next
   heartbeat.
 
-Long-polling over plain HTTP works through corporate proxies and is easy to
-debug with `curl`. WebSockets can come later if the server needs to push to
-a runner in the middle of a task.
+Long-polling over plain HTTP is easy to debug with `curl`. WebSockets can
+come later if the server needs to push to a runner in the middle of a task.
 
 Details that matter:
 
@@ -70,6 +74,10 @@ Details that matter:
   (`aisha/macbook`) and gets its own token; the server stores only a hash.
   Starting a runner with the same name again replaces the token, shutting
   out the old process, and requeues whatever it held.
+- **Several runners per project.** A runner works on one task at a time, so
+  more runners means more tasks at once. The desktop app names a project's
+  runners after the computer and the project: `laptop-alice-app`, then
+  `laptop-alice-app-2`, and so on.
 - **Leases.** A claim lasts one lease (60s by default); heartbeats every
   third of a lease renew it. A task whose lease runs out three times fails.
 - **Failure doesn't retry by itself.** If an agent fails a task, the task
@@ -79,6 +87,10 @@ Details that matter:
 - **Presence.** A runner is online while it has a poll open, or within two
   heartbeat intervals of its last heartbeat. A crashed runner drops off the
   board within seconds rather than minutes.
+- **Merged pull requests.** GitHub can't deliver webhooks to localhost, so
+  the server asks GitHub about each open pull request jove opened, every
+  minute. Merged moves its task to done; closed without merging fails it,
+  for a person to retry; reopened puts it back in review.
 
 ## Trust, from the outside in
 
@@ -142,7 +154,10 @@ both jobs: identity now, and repository access later.
 - **Setup.** A fresh server prints a one-time setup code to its log. Whoever
   can read the log opens the server, enters the code and presses Create on
   GitHub (the manifest flow); jove stores the App's credentials encrypted
-  with a key kept beside the database. The code then stops working.
+  with a key kept beside the database. The code then stops working. The
+  desktop app, which starts the server, has it also write the code to a file
+  only you can read (`--setup-code-file`), and opens the setup page with the
+  code filled in.
 - **Browsers** get a session cookie (HttpOnly, SameSite=Lax, 30 days). Writes
   that ride on the cookie must carry an `X-Jove-Client` header, which other
   sites can't add, so cross-site requests can't act as you.
@@ -155,10 +170,9 @@ both jobs: identity now, and repository access later.
 
 ## Storage
 
-SQLite (pure-Go driver, single connection, WAL) until there's real hosted
-traffic, then Postgres. With several API servers, `SELECT … FOR UPDATE SKIP
-LOCKED` handles claiming and `LISTEN/NOTIFY` wakes long-polls parked on other
-servers.
+SQLite (pure-Go driver, single connection, WAL): one file on your computer,
+with the key that encrypts the secrets in it beside it. The desktop app
+keeps both in its own folder; `jove server` puts them where `--db` says.
 
 Timestamps are unix milliseconds. Every change writes a row to `events`,
 which feeds task history now and an audit log later.

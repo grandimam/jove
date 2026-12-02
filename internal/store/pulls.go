@@ -287,6 +287,48 @@ func (s *Store) ApplyPRChange(ctx context.Context, c PRChange) (bool, error) {
 	return found, err
 }
 
+// WatchedPR is a pull request jove opened whose state on GitHub can still
+// move a task.
+type WatchedPR struct {
+	Repo           string // owner/name, for logs
+	RepoID         int64
+	Number         int
+	InstallationID int64
+	State          string // what jove last saw: api.PROpen or api.PRClosed
+}
+
+// WatchedPRs lists the pull requests to ask GitHub about: every open one,
+// and the closed one of a failed task's latest attempt, since reopening it
+// sends the task back to review. Pull requests closed because someone
+// requested changes, and ones whose installation is gone or suspended,
+// aren't watched.
+func (s *Store) WatchedPRs(ctx context.Context) ([]WatchedPR, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT a.github_repo, a.github_repo_id, a.pr_number, a.github_installation_id, a.pr_state
+		FROM task_attempts a
+		JOIN tasks t ON t.id = a.task_id
+		JOIN github_installations i ON i.id = a.github_installation_id AND i.suspended = 0
+		WHERE a.pr_number IS NOT NULL AND a.github_repo_id IS NOT NULL AND (
+			a.pr_state = 'open'
+			OR (a.pr_state = 'closed' AND t.status = 'failed' AND a.id = `+latestSuccess("a.task_id")+`
+				AND NOT EXISTS (SELECT 1 FROM superseded_prs x WHERE x.task_id = a.task_id AND x.number = a.pr_number))
+		)
+		ORDER BY a.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WatchedPR
+	for rows.Next() {
+		var w WatchedPR
+		if err := rows.Scan(&w.Repo, &w.RepoID, &w.Number, &w.InstallationID, &w.State); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
 // attemptRefs finds the task and project an attempt belongs to.
 func attemptRefs(ctx context.Context, q querier, attemptID int64) (attemptRow, error) {
 	a := attemptRow{id: attemptID}

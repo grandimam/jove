@@ -28,9 +28,9 @@ check: vet web-deps desktop-deps
 run: build
 	./bin/jove server
 
-# The desktop app (desktop/): the board in a window, and runners started
-# from the menu bar instead of a terminal.
-#   make desktop-dev   open it with the jove in bin/ (JOVE_DESKTOP_SERVER=http://localhost:7070 for a local server)
+# The desktop app (desktop/): it starts the local server, shows the board in
+# a window, and runs any number of runners from the menu bar.
+#   make desktop-dev   open it with the jove in bin/; it uses a server already on :7070 (say from `make run`), or starts its own
 #   make desktop       package it for macOS in dist/desktop: a DMG per CPU, each carrying a release build of jove
 desktop-deps:
 	@test -d desktop/node_modules || (cd desktop && npm ci --no-fund --no-audit)
@@ -68,35 +68,20 @@ release: check web
 	done
 	cd dist/release && shasum -a 256 *.tar.gz > checksums.txt && cat checksums.txt
 
-# JOVE_DEPLOY_HOST=ec2-user@host JOVE_DEPLOY_KEY=path/to/key.pem make deploy
-.PHONY: deploy deploy-server
+# The public installation site (docs/operations.md). jove itself runs only
+# on people's own computers; there's no application server to deploy.
+#   JOVE_DEPLOY_HOST=ec2-user@host JOVE_DEPLOY_KEY=path/to/key.pem make deploy
+.PHONY: deploy site deploy-site
 deploy: deploy-site
 
-# Explicit opt-in for people operating their own application server.
-deploy-server: check
-	./deploy/deploy.sh
-
-# The public installation page is separate from the local application.
-.PHONY: site deploy-site
 site: web-deps
 	cd web && npm run build:site
 
 deploy-site:
 	./deploy/deploy-site.sh
 
-# Backups (docs/operations.md), with the same JOVE_DEPLOY_HOST and
-# JOVE_DEPLOY_KEY as deploy:
-#   make backup-setup   install the daily backup on the host without redeploying jove
-#   make backup-pull    copy the newest backup to ~/jove-backups/
-.PHONY: backup-setup backup-pull
-backup-setup:
-	./deploy/backups.sh setup
-
-backup-pull:
-	./deploy/backups.sh pull
-
-# Checks the public installation site the way the uptime workflow does, without touching issues
-# (docs/operations.md).
+# Checks the public installation site the way the uptime workflow does,
+# without touching issues (docs/operations.md).
 .PHONY: uptime
 uptime:
 	./deploy/check-uptime.sh

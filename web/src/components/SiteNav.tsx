@@ -3,7 +3,6 @@ import { Link, useLocation } from "react-router"
 import { Logo, Wordmark } from "@/components/Logo"
 import { SITE_COLUMN } from "@/components/mode"
 import { Button } from "@/components/ui/button"
-import { useAuthStatus } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 
 export const REPO = "https://github.com/grandimam/jove"
@@ -13,11 +12,10 @@ export function Wrap({ children, className }: { children: ReactNode; className?:
   return <div className={cn(SITE_COLUMN, className)}>{children}</div>
 }
 
-// SiteNav is the website's top bar, the same on the landing page and on every
-// page signed-out visitors browse (Explore, public groups and boards).
+// SiteNav is the top bar on the pages a signed-out visitor can browse
+// (Explore, public groups and boards).
 export function SiteNav({ className }: { className?: string }) {
   const { pathname, search } = useLocation()
-  const landing = useAuthStatus().data?.landing
   const here = encodeURIComponent(pathname + search)
   const item = (active: boolean) => cn("transition-colors hover:text-foreground", active && "text-foreground")
   return (
@@ -31,11 +29,6 @@ export function SiteNav({ className }: { className?: string }) {
           <Link to="/explore" className={item(pathname.startsWith("/explore"))}>
             Explore
           </Link>
-          {landing && (
-            <a href={pathname === "/" ? "#how-it-works" : "/#how-it-works"} className={item(false)}>
-              How it works
-            </a>
-          )}
           <a href={REPO} className={item(false)}>
             GitHub
           </a>

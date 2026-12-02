@@ -1,7 +1,7 @@
 // Package naming validates and parses the names that appear in jove URLs
-// (jove.run/<owner>/<project>/<number>) and CLI addresses (<owner>/<project>#42).
+// (/<owner>/<project>/<number>) and CLI addresses (<owner>/<project>#42).
 //
-// Users and groups share one namespace of handles, so jove.run/<handle> always
+// Users and groups share one namespace of handles, so /<handle> always
 // resolves to exactly one thing.
 package naming
 
@@ -26,7 +26,7 @@ var (
 	tagRE     = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 )
 
-// Handles that would collide with top-level pages on jove.run.
+// Handles that would collide with the server's top-level pages.
 var reservedHandles = set(
 	"about", "activate", "admin", "api", "app", "assets", "auth", "blog",
 	"dashboard", "docs", "explore", "group", "groups", "help", "install",
@@ -36,7 +36,7 @@ var reservedHandles = set(
 	"terms", "user", "users", "www",
 )
 
-// Project names that would collide with pages under jove.run/<owner>/.
+// Project names that would collide with pages under /<owner>/.
 var reservedProjects = set(
 	"members", "new", "projects", "runners", "settings", "subgroups", "tasks",
 )

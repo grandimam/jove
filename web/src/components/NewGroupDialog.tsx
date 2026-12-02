@@ -60,7 +60,7 @@ export function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           <div className="grid gap-2">
             <Label htmlFor="group-handle">Handle</Label>
             <div className="flex items-center rounded-md border focus-within:ring-[3px] focus-within:ring-ring/50">
-              <span className="pl-3 text-sm text-muted-foreground">jove.run/</span>
+              <span className="pl-3 text-sm text-muted-foreground">{location.host}/</span>
               <Input
                 id="group-handle"
                 autoFocus

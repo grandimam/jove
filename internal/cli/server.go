@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -21,24 +20,27 @@ import (
 )
 
 func serverCmd() *cobra.Command {
-	var addr, dbPath, publicURL, keyFile, devUser string
-	var dev, debug, landing bool
+	var addr, dbPath, keyFile, devUser, setupCodeFile string
+	var dev, debug bool
 	var lease time.Duration
 	var maxExpiries int
 	cmd := &cobra.Command{
 		Use:   "server",
 		Short: "Run the jove server",
-		Long: `Run the jove server: the web app, the API, and the task board runners
-connect to.
+		Long: `Run the jove server on this computer: the web app, the API, and the task
+board your runners connect to. It listens only on a loopback address, so
+nothing outside this computer can reach it. The jove desktop app starts one
+for you; run this when you use jove from a terminal instead.
 
-People sign in with GitHub. The first time it starts, the server prints a
-one-time setup code; open the server in a browser and enter it to connect a
-GitHub App with one click.
+You sign in with GitHub. The first time it starts, the server prints a
+one-time setup code; open http://localhost:7070, enter it, and connect your
+own GitHub App with one click.
 
-For local development without GitHub, --dev makes every request act as one
-user. It only works on a loopback address.`,
-		Example: `  jove server --dev                                   # local development
-  jove server --addr :7070 --public-url https://jove.example.com`,
+For trying the board without GitHub, --dev makes every request act as one
+user.`,
+		Example: `  jove server                    # http://localhost:7070, data in ./jove.db
+  jove server --db ~/jove/jove.db
+  jove server --dev              # look around without GitHub`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -56,17 +58,14 @@ user. It only works on a loopback address.`,
 			if err != nil {
 				return err
 			}
-			loopback := false
-			if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
-				loopback = tcp.IP.IsLoopback()
-			}
-			if devUser != "" && !loopback {
+			tcp, ok := ln.Addr().(*net.TCPAddr)
+			if !ok || !tcp.IP.IsLoopback() {
 				ln.Close()
-				return errors.New("--dev lets anyone act as one user, so it only works on a loopback address")
+				return fmt.Errorf("jove runs only on this computer: --addr must be a loopback address such as 127.0.0.1:7070, not %s", addr)
 			}
-			if publicURL == "" {
-				publicURL = "http://" + ln.Addr().String()
-			}
+			// localhost, not 127.0.0.1: the desktop app and the CLI use it,
+			// and GitHub's sign-in returns, with its cookie, to this URL.
+			publicURL := fmt.Sprintf("http://localhost:%d", tcp.Port)
 
 			st, err := store.Open(ctx, dbPath)
 			if err != nil {
@@ -89,9 +88,9 @@ user. It only works on a loopback address.`,
 
 			api := server.New(server.Config{
 				Store: st, Version: Version, Log: log,
-				PublicURL: publicURL, Secrets: box, DevUser: user,
+				PublicURL: publicURL, SetupCodeFile: setupCodeFile, Secrets: box, DevUser: user,
 				Lease: lease, MaxExpiries: maxExpiries,
-				Web: web.Handler(), Landing: landing,
+				Web: web.Handler(),
 			})
 			setupCode, err := api.Init(ctx)
 			if err != nil {
@@ -122,12 +121,11 @@ user. It only works on a loopback address.`,
 			return srv.Shutdown(shutdownCtx)
 		},
 	}
-	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:7070", "address to listen on")
+	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:7070", "loopback address to listen on")
 	cmd.Flags().StringVar(&dbPath, "db", "jove.db", "SQLite database file")
-	cmd.Flags().StringVar(&publicURL, "public-url", os.Getenv("JOVE_PUBLIC_URL"), "URL people reach the server at (env JOVE_PUBLIC_URL; default http://<addr>)")
 	cmd.Flags().StringVar(&keyFile, "secret-key-file", "", "key that encrypts stored secrets (default <db>.key; created if missing)")
 	cmd.Flags().BoolVar(&dev, "dev", false, "local development: every request acts as the user \"dev\", no sign-in")
-	cmd.Flags().BoolVar(&landing, "landing", os.Getenv("JOVE_LANDING") == "true", "show signed-out visitors the product's landing page (env JOVE_LANDING=true)")
+	cmd.Flags().StringVar(&setupCodeFile, "setup-code-file", "", "also write the one-time setup code to this file, removed once GitHub is connected (for the desktop app)")
 	cmd.Flags().StringVar(&devUser, "dev-user", "", "like --dev, with this handle")
 	cmd.Flags().DurationVar(&lease, "lease", 60*time.Second, "how long a runner keeps a task without heartbeating")
 	cmd.Flags().IntVar(&maxExpiries, "max-expiries", 3, "times a task's lease may run out before it fails")

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -164,7 +166,7 @@ func TestErrors(t *testing.T) {
 	root.SetArgs([]string{"--server", "http://127.0.0.1:1", "group", "list"})
 	root.SetOut(io.Discard)
 	err := root.ExecuteContext(context.Background())
-	if err == nil || !strings.Contains(describe(err), "Start one with `jove server`") {
+	if err == nil || !strings.Contains(describe(err), "start one with `jove server`") {
 		t.Errorf("unreachable server: %v", err)
 	}
 }
@@ -296,4 +298,21 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// jove runs only on this computer: the server refuses to listen anywhere
+// but a loopback address, before it opens the database.
+func TestServerListensOnlyOnLoopback(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "jove.db")
+	root := NewRoot()
+	root.SetArgs([]string{"server", "--addr", "0.0.0.0:0", "--db", db})
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	err := root.ExecuteContext(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("server on 0.0.0.0: %v", err)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Errorf("the database was created anyway: %v", err)
+	}
 }

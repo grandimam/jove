@@ -30,7 +30,7 @@ import type { Group } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { PersonPage } from "@/pages/PersonPage"
 
-// OwnerPage is jove.run/<handle>: a group's overview, or a person's profile
+// OwnerPage is /<handle>: a group's overview, or a person's profile
 // (users and groups share handles).
 export function OwnerPage() {
   const { owner = "" } = useParams()

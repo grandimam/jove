@@ -42,22 +42,25 @@
 ## What jove is
 
 Jove keeps a task board on your machine and hands work to your installed coding
-agents. Run a local server, connect a GitHub repository, and start a runner
-with the agent and subscription you already use. Results arrive as pull
-requests for you to review.
+agents. Open the jove app, connect a GitHub repository, and start as many
+runners as you like, with the agents and subscriptions you already use. Each
+runner works on one task at a time, so several runners on one project work
+through its queue in parallel. Results arrive as pull requests for you to
+review.
 
 The public website at [jove.grandimam.dev](https://jove.grandimam.dev) is an
 installation guide. It does not host your board, tasks or sign-in.
 
-Jove is one open-source binary containing the CLI, runner and server. The
-server listens on loopback by default and stores its data in SQLite. The
-existing self-hosted group workflow is still available for people running
-their own server; local use is the starting point.
+Jove is one open-source binary containing the CLI, runner and server, and
+everything runs on your computer. The server listens only on a loopback
+address and stores its data in SQLite. On a Mac, the jove app starts it for
+you.
 
 ## Before you start: what jove can and can't see
 
 These are the first questions people ask, so the answers are here up front.
-"The server" means the Jove process you run locally, or on your own host.
+"The server" means the jove server on your computer, which the jove app starts
+for you.
 
 **Never leaves your machine**
 
@@ -92,14 +95,25 @@ These are the first questions people ask, so the answers are here up front.
 - A task that fails stays failed until a person retries it. It doesn't move on
   to use up the next person's quota.
 
-See [the local setup](#local-and-standalone) to get started, or
-[self-hosting](#self-hosted) for a server you operate yourself.
+See [the local setup](#local-and-standalone) to get started.
 
 ## Quick start
 
-Start with the CLI install: one binary for macOS and Linux
-(Intel and ARM). The script checks the download against the release's
-checksums. You can also build from source (see [Development](#development)).
+On a Mac, the jove app is all you need. It runs the server, shows the board,
+and runs your runners from the menu bar, without a terminal. Download the DMG
+for your Mac from the [latest release](https://github.com/grandimam/jove/releases/latest).
+It isn't notarized yet, so the first time you open it, macOS asks you to
+allow it in System Settings → Privacy & Security → Open Anyway.
+
+The first time it opens, the app walks you through connecting your own GitHub
+App, with the setup code already filled in, and signing in. Then create a
+project for your repository and press **Add a runner**, once for each runner
+you want.
+
+On Linux, or to work from a terminal, install the CLI: one binary for macOS
+and Linux (Intel and ARM). The script checks the download against the
+release's checksums. You can also build from source (see
+[Development](#development)).
 
 ```sh
 curl -fsSL https://jove.grandimam.dev/install.sh | sh
@@ -108,114 +122,89 @@ curl -fsSL https://jove.grandimam.dev/install.sh | sh
 To update later, run `jove update`. It installs the latest release the same
 way, checksum included (`--version v0.2.0` picks one).
 
-On a Mac you can use the desktop app instead: the board in a window, and
-runners you start and stop from the menu bar, without a terminal. Download
-the DMG for your Mac from the [latest release](https://github.com/grandimam/jove/releases/latest).
-It isn't notarized yet, so the first time you open it, macOS asks you to
-allow it in System Settings → Privacy & Security → Open Anyway.
-
 The machine that runs a runner also needs a coding agent that's installed and
 signed in: `claude`, `codex` or `opencode`.
 
-### Self-hosted
-
-Run the server on a host your group can reach, behind HTTPS:
-
-```sh
-jove server --addr :7070 --public-url https://jove.example.com
-```
-
-On first start the server prints a one-time setup code. Open the server in a
-browser, enter the code, and press **Create on GitHub**. jove registers its
-**own** GitHub App, owned by you, and people can sign in. From then on it works
-with your own server:
-
-```sh
-jove login --server https://jove.example.com
-jove runner start -p my-team/api --agent codex
-```
-
-All the data lives in one SQLite file and the key next to it on your host.
-
-<details>
-<summary><b>Deploying to a Linux host</b></summary>
-
-<br>
-
-`deploy/` holds everything for one Linux host: systemd units for jove and for
-Caddy, which gets the HTTPS certificate, plus an idempotent setup script.
-
-```sh
-JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-server
-```
-
-That runs the checks, builds for Linux, copies everything over and restarts the
-services. Backups, restores and the encryption key are covered in
-[docs/operations.md](docs/operations.md).
-
-</details>
-
 ### Local and standalone
 
-Everything runs on one machine. By default the server listens only on
-`127.0.0.1`, so nothing outside your laptop can reach it.
+Everything runs on one machine. The server listens only on `127.0.0.1`, so
+nothing outside your computer can reach it. The jove app starts the server
+for you. To start it from a terminal instead:
 
 ```sh
-jove server --public-url http://localhost:7070   # prints a setup code
+jove server        # prints a setup code; keeps its data in ./jove.db
 ```
 
 Open http://localhost:7070, enter the setup code and press **Create on GitHub**
 to connect your own GitHub App. Then, in another terminal:
 
 ```sh
-jove login --server http://localhost:7070
+jove login
 jove runner start -p you/your-repo --agent claude
 jove task add "Write tests for the parser" -p you/your-repo
 ```
 
-GitHub can't send webhooks to `localhost`, so a task doesn't move to done by
-itself when you merge its pull request. Everything else works the same.
+Each runner works on one task at a time. For more at once, start more
+runners, each in its own terminal with its own name:
+
+```sh
+jove runner start -p you/your-repo --agent codex --name second
+```
+
+GitHub can't send webhooks to `localhost`, so the server checks your open pull
+requests on GitHub every minute instead. Merging one moves its task to done
+within a minute.
+
+If the app finds a jove server already running on port 7070 (say one you
+started in a terminal), it uses that one and leaves it running when you quit.
 
 To look around the board and CLI without connecting GitHub at all, run
-`jove server --dev`. It signs every request in as one user and works only on a
-loopback address. Tasks can't run in this mode, because no repository is
-connected.
+`jove server --dev`. It signs every request in as one user. Tasks can't run in
+this mode, because no repository is connected.
 
 ## How it works
 
 ```
-                    ┌──────────────────────────────┐
-                    │         jove server          │
-                    │ groups · projects · tasks    │
-                    └───▲──────────▲──────────▲────┘
-         claim / status │          │          │   (no credentials, ever)
-              ┌─────────┴──┐ ┌─────┴──────┐ ┌─┴──────────┐
-              │ aisha's    │ │ ben's      │ │ chen's     │
-              │ runner     │ │ runner     │ │ runner     │
-              │ Claude Code│ │ Codex      │ │ opencode   │
-              └─────┬──────┘ └─────┬──────┘ └─────┬──────┘
-                    └──── branch + pull request ──┘
+┌──────────────────────── your computer ────────────────────────┐
+│                                                               │
+│               ┌──────────────────────────────┐                │
+│               │  jove server  localhost:7070 │                │
+│               │  projects · tasks · board    │                │
+│               └───▲──────────▲──────────▲────┘                │
+│    claim / status │          │          │   (no credentials)  │
+│         ┌─────────┴──┐ ┌─────┴──────┐ ┌─┴──────────┐          │
+│         │ runner 1   │ │ runner 2   │ │ runner 3   │          │
+│         │ Claude Code│ │ Claude Code│ │ Codex      │          │
+│         └─────┬──────┘ └─────┬──────┘ └─────┬──────┘          │
+└───────────────┼──────────────┼──────────────┼─────────────────┘
+                └─── branch + pull request ───┘ on GitHub
 ```
 
-- **Runners connect out.** Each runner long-polls the server over HTTPS, so it
-  works from a laptop behind any router, with no open ports.
+- **Runners connect to the server.** Each runner long-polls the server on
+  localhost. You can add and remove runners while the server runs. Several
+  runners on one project work through its queue in parallel, with the same
+  agent or different ones.
 - **One task, one runner.** The server picks the task for the runner, so two
   runners never get the same one. High priority first, then oldest.
 - **Leases keep work honest.** A runner heartbeats while it works. If it
   crashes, its lease runs out and the task goes back to the queue. Ctrl-C hands
   it back at once.
+- **Merged means done.** The server asks GitHub about each open pull request
+  every minute. Merged moves the task to done; closed without merging marks it
+  failed, for a person to retry.
 - **Nobody's quota gets burned behind their back.** A task an agent fails stays
-  failed until a person retries it, instead of hopping to the next machine.
+  failed until a person retries it, instead of hopping to the next runner.
 
 More in [docs/design.md](docs/design.md). (Jove is the Roman name for Jupiter;
-the runners circling a group's work are its moons.)
+the runners circling your work are its moons.)
 
 ## Features
 
 | | |
 |---|---|
+| 🖥️ **Desktop app** | On a Mac, one app runs the server, the board and your runners from the menu bar, as many runners per project as you want. |
 | 🔐 **Sandbox per task** | On macOS (Seatbelt) and Linux (bubblewrap) the agent can run commands but sees only its clone and an empty home, and reaches only its own servers. Without a sandbox it may only edit files (`--trust-tasks` lets it run commands), and public groups' tasks go elsewhere. [More](docs/sandbox.md) |
-| 🔀 **Pull requests, not push access** | Agents work in a fresh clone made with a read-only token that lasts an hour. jove commits the changes on its own branch and opens the pull request; merging it marks the task done. |
+| 🔀 **Pull requests, not push access** | Agents work in a fresh clone made with a read-only token that lasts an hour. jove commits the changes on its own branch and opens the pull request; merging it marks the task done within a minute. |
 | 👀 **Review loop** | Comment, approve, or request changes, which sends the task back with the feedback for the next attempt. |
 | ⚖️ **Fair scheduling** | Requesters take turns, members cap their runners per day to protect their subscription, and runners can take only tasks with their tags. |
 | 👥 **Groups and roles** | Public or private groups and projects, with owner, maintainer, member, contributor and requester roles, invite links, and Explore for public groups. |
@@ -242,8 +231,8 @@ the runners circling a group's work are its moons.)
 
 | Command | What it does |
 |---|---|
-| `jove login` · `logout` · `whoami` | Sign this machine in to a server, approved in the browser |
-| `jove server` | Run the server (`--addr`, `--public-url`, `--db`, `--dev`) |
+| `jove login` · `logout` · `whoami` | Sign this machine in to the local server, approved in the browser |
+| `jove server` | Run the server on this computer, if the jove app isn't running it (`--db`, `--addr` on loopback, `--dev`) |
 | `jove group create <handle>` · `list` | Groups you own or belong to |
 | `jove group invite` · `members` · `role` · `remove` | Manage a group's people |
 | `jove project create <owner>/<name>` · `list` | Projects in a group, or under your own handle |
@@ -251,7 +240,7 @@ the runners circling a group's work are its moons.)
 | `jove task list` · `show` · `cancel` · `retry` | Inspect and manage tasks |
 | `jove task comment` · `approve` · `request-changes` | Review a task |
 | `jove board [owner/project]` | The board, in your terminal |
-| `jove runner start -p <owner/project> --agent <claude\|codex\|opencode>` | Work on tasks from this machine, in a sandbox where it has one (`--trust-tasks`, `--unsafe-no-sandbox`, `--tags`, `--max-tasks-per-day`, `--max-agent-time-per-day`) |
+| `jove runner start -p <owner/project> --agent <claude\|codex\|opencode>` | Work on tasks from this machine, in a sandbox where it has one. Start several, each with its own `--name`, to work on several tasks at once (`--trust-tasks`, `--unsafe-no-sandbox`, `--tags`, `--max-tasks-per-day`, `--max-agent-time-per-day`) |
 | `jove runner list` | Your runners and what they're doing |
 | `jove update` | Update jove to the latest release (`--version`, `--force`) |
 
@@ -279,7 +268,7 @@ watch a first task's output for hosts the sandbox blocked.
 | 5 | Real agents (Claude Code, Codex, opencode) and pull requests through the jove GitHub App | ✅ |
 | · | Review: comments, approve, request changes | ✅ |
 | 6 | Fair scheduling: turns between requesters, daily caps, tags | ✅ |
-| 7 | Scale: Postgres and more than one server | |
+| 7 | Local only: the app runs the server and several runners per project | ✅ |
 
 ## Who built it
 
@@ -310,11 +299,12 @@ another, then open http://localhost:5173. Vite proxies the API and reloads as
 you edit. `make release VERSION=v0.1.0` builds the archives the installer
 downloads.
 
-The desktop app (`desktop/`, Electron) is a thin layer over the same pieces:
-its window shows the web app the server serves, and its menu-bar icon starts
-and stops runners by running the `jove` it carries. Start your local server
-first; the desktop shell does not start that server for you. `make desktop-dev` opens it with `bin/jove` (set
-`JOVE_DESKTOP_SERVER=http://localhost:7070` explicitly when using older releases), and
+The desktop app (`desktop/`, Electron) is a thin layer over the same pieces,
+all of them the `jove` it carries. It starts `jove server`, keeping the data in
+the app's own folder (`~/Library/Application Support/jove`). Its window shows
+the web app that server serves, and its menu-bar icon starts and stops
+runners. If a jove server already answers on :7070 (say from `make run`), it
+uses that one instead. `make desktop-dev` opens it with `bin/jove`, and
 `make desktop` packages a DMG per Mac CPU in `dist/desktop`.
 
 <details>
@@ -330,11 +320,12 @@ internal/client/   typed API client
 internal/runner/   the runner loop, the clone, and collecting changes; agents/ holds agent adapters
 internal/sandbox/  confines an agent to its task (Seatbelt on macOS, bubblewrap on Linux)
 internal/web/      serves the built web app from inside the binary
-internal/github/   GitHub App setup, sign-in and webhooks
+internal/github/   GitHub App setup, sign-in and pull requests
 internal/secrets/  encryption for secrets kept at rest
 internal/cli/      commands and the terminal board
-web/               the web app (React + Vite)
-deploy/            systemd units, Caddyfile, setup and deploy scripts
+web/               the web app (React + Vite), and the installation site
+desktop/           the desktop app (Electron): the server, the window and the runners
+deploy/            the installation site's host: Caddy, setup, deploy and uptime scripts
 docs/              design notes
 ```
 
@@ -359,10 +350,8 @@ JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-site
 `jove.run` there with HTTP 308, preserving paths and query strings. There is no
 public route to the former hosted app. Deployment
 switches the release symlink and reloads Caddy, with rollback if the HTTPS
-check fails. It does not modify the application database or credentials.
-`make deploy` and `make deploy-site` publish the installation page. Use
-`make deploy-server` only for an application server you operate yourself.
+check fails. `make deploy` and `make deploy-site` publish the installation
+page. A fresh host is set up once with `deploy/setup-site.sh`.
 
-The uptime workflow checks the landing page, installer and certificate.
-Use `UPTIME_MODE=server UPTIME_URL=https://your-server.example make uptime`
-for the application's API, authentication and backup checks.
+The uptime workflow checks the landing page, installer and certificate;
+`make uptime` runs the same checks ([docs/operations.md](docs/operations.md)).

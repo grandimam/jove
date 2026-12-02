@@ -37,6 +37,5 @@ jobs:
         run: ./deploy/check-uptime.sh --issues
         env:
           UPTIME_URL: https://jove.grandimam.dev
-          UPTIME_MODE: site
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

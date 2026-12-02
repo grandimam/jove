@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { aRole, expiresIn, outranks, roleInfo, useAcceptInvite, useInvitePreview } from "@/lib/members"
 import type { InvitePreview } from "@/lib/types"
 
-// InvitePage is jove.run/invite/<code>: which group, what role, and who
+// InvitePage is /invite/<code>: which group, what role, and who
 // asked. Signed-out visitors see it too, with a sign-in that comes back here.
 export function InvitePage() {
   const { code = "" } = useParams()

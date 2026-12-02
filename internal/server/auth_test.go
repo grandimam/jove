@@ -3,17 +3,18 @@ package server_test
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -232,11 +233,8 @@ func (e *authEnv) me(c *http.Client) (int, api.Me) {
 func TestSetup(t *testing.T) {
 	e := newAuthEnv(t)
 	b := browser()
-	if st := e.status(b); st.Configured || st.SignedIn || st.Dev || st.Landing {
+	if st := e.status(b); st.Configured || st.SignedIn || st.Dev {
 		t.Fatalf("fresh status = %+v", st)
-	}
-	if st := newAuthEnv(t, func(c *server.Config) { c.Landing = true }).status(b); !st.Landing {
-		t.Fatalf("landing server status = %+v", st)
 	}
 	if len(e.code) != 14 {
 		t.Fatalf("setup code %q", e.code)
@@ -424,33 +422,6 @@ func TestDeviceLogin(t *testing.T) {
 	}
 }
 
-func TestWebhook(t *testing.T) {
-	e := newAuthEnv(t)
-	e.setUp()
-	body := []byte(`{"action":"opened"}`)
-	sign := func(secret string) string {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write(body)
-		return "sha256=" + hex.EncodeToString(mac.Sum(nil))
-	}
-	for _, tc := range []struct {
-		sig  string
-		want int
-	}{{sign("whsec"), 204}, {sign("wrong"), 401}, {"", 401}} {
-		req, _ := http.NewRequest("POST", e.url+"/webhooks/github", bytes.NewReader(body))
-		req.Header.Set("X-Hub-Signature-256", tc.sig)
-		req.Header.Set("X-GitHub-Event", "pull_request")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != tc.want {
-			t.Fatalf("signature %q: %d, want %d", tc.sig, resp.StatusCode, tc.want)
-		}
-	}
-}
-
 func TestWebAppLoadsSignedOut(t *testing.T) {
 	e := newAuthEnv(t, func(c *server.Config) {
 		c.Web = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("app:" + r.URL.Path)) })
@@ -485,5 +456,36 @@ func TestSetupCodeSurvivesRestarts(t *testing.T) {
 	first := boot()
 	if again := boot(); again != first || first == "" {
 		t.Fatalf("setup code changed across restarts: %q then %q", first, again)
+	}
+}
+
+// The desktop app starts the server with a setup code file, so it can fill
+// the code in: it holds the code until GitHub is connected, readable only
+// by its owner, and goes away once setup is done and on later starts.
+func TestSetupCodeFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setup-code")
+	e := newAuthEnv(t, func(c *server.Config) { c.SetupCodeFile = path })
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("setup code file mode %v, want 0600", info.Mode().Perm())
+	}
+	if data, _ := os.ReadFile(path); strings.TrimSpace(string(data)) != e.code {
+		t.Fatalf("setup code file holds %q, want %q", data, e.code)
+	}
+
+	e.setUp()
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("setup code file after setup: %v", err)
+	}
+
+	// A file left from before (say the server was killed mid-setup on
+	// another run) is cleared on the next start once GitHub is connected.
+	os.WriteFile(path, []byte("stale\n"), 0o600)
+	e.restart()
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stale setup code file after restart: %v", err)
 	}
 }

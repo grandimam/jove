@@ -13,7 +13,7 @@ import { NotFoundPage } from "@/pages/NotFoundPage"
 
 const AGENTS: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "opencode", fake: "Fake agent" }
 
-// PersonPage is jove.run/<handle> for a person: who they are and the work
+// PersonPage is /<handle> for a person: who they are and the work
 // their runners did that you can see. Private groups and their work show
 // only to the group's members; projects under their own handle only to them.
 export function PersonPage({ handle }: { handle: string }) {

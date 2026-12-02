@@ -21,9 +21,14 @@ if (origin && window.location.origin === origin) {
     platform: process.platform,
     listRunners: () => ipcRenderer.invoke("jove:runners:list"),
     startRunner: (o: StartOptions) =>
-      ipcRenderer.invoke("jove:runners:start", { project: String(o.project), agent: String(o.agent), trustTasks: !!o.trustTasks }),
-    stopRunner: (project: string) => ipcRenderer.invoke("jove:runners:stop", String(project)),
-    showLog: (project: string) => ipcRenderer.invoke("jove:runners:log", String(project)),
+      ipcRenderer.invoke("jove:runners:start", {
+        project: String(o.project),
+        agent: String(o.agent),
+        trustTasks: !!o.trustTasks,
+        ...(o.name === undefined ? {} : { name: String(o.name) }),
+      }),
+    stopRunner: (name: string) => ipcRenderer.invoke("jove:runners:stop", String(name)),
+    showLog: (name: string) => ipcRenderer.invoke("jove:runners:log", String(name)),
     onRunners: (listener: (runners: LocalRunner[]) => void) => {
       const handler = (_e: IpcRendererEvent, runners: LocalRunner[]) => listener(runners)
       ipcRenderer.on("jove:runners:changed", handler)

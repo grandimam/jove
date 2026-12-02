@@ -77,6 +77,7 @@ type fakePull struct {
 	Title, Body, Head, Base string
 	State                   string // open or closed
 	Merged                  bool
+	MergedBy                int64 // the GitHub user who merged it
 	Comments                []string
 }
 
@@ -190,6 +191,21 @@ func (f *fakeGH) inspect(full string, fn func(g *fakeGit)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fn(f.repo(full))
+}
+
+// setPull changes a pull request on GitHub, as someone working there
+// would: state is open or closed, and merged (by the user with GitHub id
+// by) implies closed.
+func (f *fakeGH) setPull(full string, number int, state string, merged bool, by int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.repo(full).pulls {
+		if p.Number == number {
+			p.State, p.Merged, p.MergedBy = state, merged, by
+			return
+		}
+	}
+	f.t.Fatalf("no pull request #%d in %s", number, full)
 }
 
 // scopedRequests is what the server asked for in scoped tokens.
@@ -710,6 +726,21 @@ func fakeRepos(t *testing.T, mux *http.ServeMux) *fakeGH {
 		fail(w, http.StatusNotFound, "Not Found")
 		return nil
 	}
+	handle("GET /repositories/{id}/pulls/{number}", "GET pull", func(w http.ResponseWriter, r *http.Request) {
+		g := writable(w, r)
+		if g == nil {
+			return
+		}
+		p := pull(w, g, r.PathValue("number"))
+		if p == nil {
+			return
+		}
+		out := github.PullRequest{Number: p.Number, HTMLURL: fmt.Sprintf("https://github.com/%s/pull/%d", g.repo.FullName, p.Number), State: p.State, Merged: p.Merged}
+		if p.Merged {
+			out.MergedBy = &github.User{ID: p.MergedBy}
+		}
+		reply(w, http.StatusOK, out)
+	})
 	handle("PATCH /repositories/{id}/pulls/{number}", "PATCH pull", func(w http.ResponseWriter, r *http.Request) {
 		g := writable(w, r)
 		if g == nil {

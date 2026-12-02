@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react"
 
 // Inside the jove desktop app (desktop/), the page gets window.jove: its way
-// to start and stop runners on this computer. In a browser it's undefined,
-// and the web app shows the terminal commands instead. These types mirror
-// desktop/src/types.ts.
+// to start and stop runners on this computer, any number per project. In a
+// browser it's undefined, and the web app shows the terminal commands
+// instead. These types mirror desktop/src/types.ts.
 
 export type DesktopAgent = "claude" | "codex" | "opencode"
 
 export type LocalRunnerState = "starting" | "signing-in" | "running" | "stopping" | "failed"
 
 export interface LocalRunner {
+  name: string // unique on this computer; a project can have several runners
   project: string
   agent: DesktopAgent
   trustTasks: boolean
-  name: string
   state: LocalRunnerState
   error?: string
   current?: string
@@ -24,9 +24,11 @@ export interface DesktopBridge {
   version: string
   platform: string
   listRunners(): Promise<LocalRunner[]>
-  startRunner(options: { project: string; agent: DesktopAgent; trustTasks: boolean }): Promise<void>
-  stopRunner(project: string): Promise<void>
-  showLog(project: string): Promise<void>
+  // startRunner adds a runner for the project, or with name, starts that
+  // one again. It resolves with the runner.
+  startRunner(options: { project: string; agent: DesktopAgent; trustTasks: boolean; name?: string }): Promise<LocalRunner>
+  stopRunner(name: string): Promise<void>
+  showLog(name: string): Promise<void>
   onRunners(listener: (runners: LocalRunner[]) => void): () => void
 }
 
