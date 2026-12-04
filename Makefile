@@ -70,7 +70,7 @@ release: check web
 
 # The public installation site (docs/operations.md). jove itself runs only
 # on people's own computers; there's no application server to deploy.
-#   JOVE_DEPLOY_HOST=ec2-user@host JOVE_DEPLOY_KEY=path/to/key.pem make deploy
+#   JOVE_DEPLOY_HOST=ec2-user@23.23.195.11 JOVE_DEPLOY_KEY=path/to/key.pem make deploy
 .PHONY: deploy site deploy-site
 deploy: deploy-site
 

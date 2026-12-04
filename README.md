@@ -343,19 +343,18 @@ calls the Jove API. The local app build remains `make web`.
 ```sh
 cd web && npm run dev:site   # preview the installation page
 make site                   # from the repository root: build dist/site
-JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-site
+JOVE_DEPLOY_HOST=ec2-user@23.23.195.11 JOVE_DEPLOY_KEY=<key.pem> make deploy-site
 ```
 
 The site is built to live under `/jove/` and is served at
-`https://tools.grandimam.net/jove/`. A shared gateway on another host forwards
-that path, unchanged, to this site's own host as `jove.origin.grandimam.net`,
-where `deploy/Caddyfile.site` serves the static files. It also redirects the
-former addresses, `jove.grandimam.dev` and `jove.run`, there with HTTP 308,
-preserving paths and query strings. There is no public route to the former
-hosted app. Deployment
-switches the release symlink and reloads Caddy, with rollback if the HTTPS
-check fails. `make deploy` and `make deploy-site` publish the installation
-page. A fresh host is set up once with `deploy/setup-site.sh`.
+`https://tools.grandimam.net/jove/` by the shared Caddy gateway on the main
+Lightsail instance, which is configured in the grandimam/blog repository.
+That gateway also redirects the former addresses, `jove.grandimam.dev` and
+`jove.run`, to the same paths under `/jove`. This repository ships only the
+files: `make deploy` and `make deploy-site` upload a build to `~/jove-site`
+on that instance, switch `~/jove-site/current` to it, and switch back if
+`https://tools.grandimam.net/jove/` then fails its check. There is no public
+route to the former hosted app.
 
 The uptime workflow checks the landing page, installer and certificate;
 `make uptime` runs the same checks ([docs/operations.md](docs/operations.md)).

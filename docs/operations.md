@@ -1,55 +1,70 @@
 # Operating the installation site
 
 jove runs on people's own computers; there's no application server to
-operate. What runs on a host is the public installation site,
-`https://tools.grandimam.net/jove/`: static files served by Caddy
-(`deploy/Caddyfile.site`).
+operate. What's hosted is the public installation site,
+`https://tools.grandimam.net/jove/`, and its installer,
+`https://tools.grandimam.net/jove/install.sh`: static files served by the
+shared Caddy gateway on the main Lightsail instance (`23.23.195.11`).
 
-`tools.grandimam.net` is a shared gateway on another host, configured in
-another repository. It forwards every request under `/jove/` to
-`https://jove.origin.grandimam.net` with the path unchanged and that `Host`,
-and redirects a bare `/jove` to `/jove/`. On the site's own host, Caddy serves
-`jove.origin.grandimam.net`: files under `/jove/` come from the current
-release, and any other path redirects to `https://tools.grandimam.net/jove/`.
-It also redirects the former addresses, `jove.grandimam.dev` and `jove.run`,
-to the same paths under `https://tools.grandimam.net/jove`.
+That gateway is configured in the grandimam/blog repository, not here. It
+mounts `~/jove-site` from the instance read-only at `/srv/jove-site`, serves
+`/jove/*` from `/srv/jove-site/current` with this site's security headers,
+redirects a bare `/jove` to `/jove/`, and redirects the former addresses,
+`jove.grandimam.dev` and `jove.run`, to the same paths under
+`https://tools.grandimam.net/jove`. This repository ships only the files.
 
-Caddy gets a certificate for each of those names itself, so each must resolve
-to the site's host. In particular, `jove.origin.grandimam.net` must point there
-before publishing a Caddyfile that serves it, or the HTTPS check after the
-publish fails and it rolls back.
+## Publishing
 
-## Setting up a host and publishing
-
-Set up a fresh host once, as root, from a directory holding
-`deploy/setup-site.sh`, `deploy/caddy.service` and `deploy/Caddyfile.site`:
+From your computer:
 
 ```sh
-sudo bash setup-site.sh
+JOVE_DEPLOY_HOST=ec2-user@23.23.195.11 JOVE_DEPLOY_KEY=<key.pem> make deploy-site
 ```
 
-It installs Caddy (checked against the release's checksums), its systemd unit
-and a first Caddyfile. Then, from your computer:
+`deploy/deploy-site.sh` builds `dist/site`, uploads it as
+`~/jove-site-<release>.tar.gz` and runs `deploy/site-remote.sh` on the
+instance, without sudo. That script:
 
-```sh
-JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-site
-```
+- unpacks the build into `~/jove-site/releases/<UTC time>-<commit>`, readable
+  by everyone, and refuses it unless `index.html` and `install.sh` are there
+  and not empty;
+- points `~/jove-site/current` at it in one step. The link is relative
+  (`releases/<release>`), because the gateway's container sees the directory
+  at another path;
+- checks `https://tools.grandimam.net/jove/` and `/jove/install.sh` through
+  the gateway on the instance
+  (`curl --resolve tools.grandimam.net:443:127.0.0.1`). If either fails,
+  `current` goes back to the release before and the new one is deleted;
+- keeps the newest five releases and deletes older ones.
 
-That builds `dist/site`, uploads it as a new release beside the old ones,
-switches to it and reloads Caddy, and rolls back if the HTTPS check fails. The
-check runs on the host against `https://jove.origin.grandimam.net/jove/` and
-`/jove/install.sh`, so it doesn't depend on the gateway.
+The gateway's mount needs `~/jove-site` to exist. If the gateway starts
+first, Docker creates it as root and publishing can't write to it; the
+script then says how to take it back (`sudo chown -R ec2-user: ~/jove-site`).
+Creating it first as `ec2-user` avoids that: `mkdir ~/jove-site`, or a
+publish, which creates it even when its check fails because the gateway
+doesn't serve `/jove/` yet. `current` only appears once a check passes.
 
-A host that used to run the jove application server may still have its
+`go test ./deploy/` runs `site-remote.sh` against a temporary home
+directory, with stand-ins for the check, `flock` and GNU `mv`.
+
+## The former Jove instance
+
+The site used to run on its own instance, `34.197.165.102`, which is being
+deleted. Before it is, point the `jove.run` DNS A record at `23.23.195.11`:
+released versions of jove (v0.1.0 to v0.2.2) tell people to reinstall with
+`curl -fsSL https://jove.run/install.sh | sh`, and that only keeps working
+while the gateway answers for `jove.run`. `jove.grandimam.dev` goes away with
+the domain.
+
+That instance may also still have the old application server's
 `jove.service` and daily `jove-backup.timer`, with the database, key and
-backups in `/var/lib/jove`. Nothing in this repository uses them any more;
-stop and disable them by hand once you no longer need that data.
+backups in `/var/lib/jove`. Copy anything you want to keep before deleting
+it.
 
 ## Uptime monitoring
 
 `.github/workflows/uptime-check.yml` checks the installation site at
-`https://tools.grandimam.net/jove/` every 10 minutes, through the gateway, as
-visitors see it. It runs `deploy/check-uptime.sh --issues`, checking that:
+`https://tools.grandimam.net/jove/` every 10 minutes, as visitors see it. It runs `deploy/check-uptime.sh --issues`, checking that:
 
 - `/jove/` serves the landing page's HTML;
 - the gateway's TLS certificate has more than 14 days left;
@@ -96,9 +111,11 @@ make uptime                                     # check the installation site; n
 gh workflow run uptime-check.yml                      # run the workflow now
 ```
 
-systemd restarts Caddy (`Restart=always`) if it crashes, so the check mostly
-catches what a restart can't fix: the host or its network is down, the disk
-is full, or the certificate isn't renewing.
+The gateway, its restarts and its certificate belong to the grandimam/blog
+repository's deployment, so an alert here can mean the gateway or the main
+instance is down rather than anything in this repository: for example the
+instance or its network is down, the disk is full, the certificate isn't
+renewing, or the gateway lost its `/jove/` route or mount.
 
 ### Caveats
 

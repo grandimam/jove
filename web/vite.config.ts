@@ -8,7 +8,7 @@ import { defineConfig } from "vite"
 export default defineConfig(({ mode }) => ({
   root: mode === "site" ? path.resolve(import.meta.dirname, "site") : import.meta.dirname,
   // The public site is served at https://tools.grandimam.net/jove/, so its
-  // URLs carry that prefix (deploy/Caddyfile.site). Vite adds it to what it
+  // URLs carry that prefix (docs/operations.md). Vite adds it to what it
   // bundles and to root-absolute paths in site/index.html, like /favicon.svg.
   base: mode === "site" ? "/jove/" : "/",
   publicDir: path.resolve(import.meta.dirname, "public"),
