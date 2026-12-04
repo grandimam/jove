@@ -15,7 +15,8 @@ make site
 release="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)"
 archive=$(mktemp)
 trap 'rm -f "$archive"' EXIT
-tar -czf "$archive" -C dist/site .
+# Leave out macOS extended attributes, which GNU tar on the server warns about.
+COPYFILE_DISABLE=1 tar --no-xattrs -czf "$archive" -C dist/site .
 # Into the home directory, which exists and is writable even when
 # ~/jove-site isn't yet; site-remote.sh deals with that.
 scp -q "${ssh_opts[@]}" "$archive" "$JOVE_DEPLOY_HOST:jove-site-$release.tar.gz"
