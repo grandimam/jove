@@ -37,8 +37,12 @@ rollback() {
 }
 install -m 644 "$stage/Caddyfile" /etc/caddy/Caddyfile
 if ! systemctl reload caddy; then rollback; exit 1; fi
-if ! curl -fsS --retry 6 --retry-all-errors --retry-delay 2 --max-time 10 \
-  --resolve jove.grandimam.dev:443:127.0.0.1 https://jove.grandimam.dev/ > /dev/null; then
+# The gateway at tools.grandimam.net forwards /jove/ here, so check the
+# origin. --fail-early: otherwise only the last URL decides the exit status.
+if ! curl -fsS --fail-early --retry 6 --retry-all-errors --retry-delay 2 --max-time 10 \
+  --resolve jove.origin.grandimam.net:443:127.0.0.1 \
+  https://jove.origin.grandimam.net/jove/ \
+  https://jove.origin.grandimam.net/jove/install.sh > /dev/null; then
   rollback
   exit 1
 fi
@@ -47,4 +51,4 @@ install -m 600 "$stage/Caddyfile.previous" "$release/../$2.Caddyfile.previous"
 rm -rf "$stage"
 echo "Published $release"
 REMOTE
-echo 'Published https://jove.grandimam.dev'
+echo 'Published https://tools.grandimam.net/jove/ (origin https://jove.origin.grandimam.net/jove/)'

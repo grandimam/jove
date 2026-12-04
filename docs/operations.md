@@ -2,8 +2,22 @@
 
 jove runs on people's own computers; there's no application server to
 operate. What runs on a host is the public installation site,
-`https://jove.grandimam.dev`: static files served by Caddy, which also
-redirects the former `jove.run` address there (`deploy/Caddyfile.site`).
+`https://tools.grandimam.net/jove/`: static files served by Caddy
+(`deploy/Caddyfile.site`).
+
+`tools.grandimam.net` is a shared gateway on another host, configured in
+another repository. It forwards every request under `/jove/` to
+`https://jove.origin.grandimam.net` with the path unchanged and that `Host`,
+and redirects a bare `/jove` to `/jove/`. On the site's own host, Caddy serves
+`jove.origin.grandimam.net`: files under `/jove/` come from the current
+release, and any other path redirects to `https://tools.grandimam.net/jove/`.
+It also redirects the former addresses, `jove.grandimam.dev` and `jove.run`,
+to the same paths under `https://tools.grandimam.net/jove`.
+
+Caddy gets a certificate for each of those names itself, so each must resolve
+to the site's host. In particular, `jove.origin.grandimam.net` must point there
+before publishing a Caddyfile that serves it, or the HTTPS check after the
+publish fails and it rolls back.
 
 ## Setting up a host and publishing
 
@@ -22,7 +36,9 @@ JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-site
 ```
 
 That builds `dist/site`, uploads it as a new release beside the old ones,
-switches to it and reloads Caddy, and rolls back if the HTTPS check fails.
+switches to it and reloads Caddy, and rolls back if the HTTPS check fails. The
+check runs on the host against `https://jove.origin.grandimam.net/jove/` and
+`/jove/install.sh`, so it doesn't depend on the gateway.
 
 A host that used to run the jove application server may still have its
 `jove.service` and daily `jove-backup.timer`, with the database, key and
@@ -32,18 +48,18 @@ stop and disable them by hand once you no longer need that data.
 ## Uptime monitoring
 
 `.github/workflows/uptime-check.yml` checks the installation site at
-`https://jove.grandimam.dev` every 10 minutes. It runs
-`deploy/check-uptime.sh --issues`, checking that:
+`https://tools.grandimam.net/jove/` every 10 minutes, through the gateway, as
+visitors see it. It runs `deploy/check-uptime.sh --issues`, checking that:
 
-- `/` serves the landing page's HTML;
-- the TLS certificate has more than 14 days left;
-- `/install.sh` serves the installer rather than an HTML fallback.
+- `/jove/` serves the landing page's HTML;
+- the gateway's TLS certificate has more than 14 days left;
+- `/jove/install.sh` serves the installer rather than an HTML fallback.
 
 The public site has no app API, hosted board or GitHub sign-in, and its
 releases contain no user data.
 
 A failed check is retried once, 30 seconds later, so a single blip doesn't
-count. If it still fails, the run opens an issue titled `jove.grandimam.dev is down`
+count. If it still fails, the run opens an issue titled `tools.grandimam.net/jove is down`
 with the label `uptime`, saying which checks failed, the errors, the time and
 a link to the run, or comments on that issue if it's already open. The run
 then fails, so GitHub sends its failed-run email. When all the checks pass
@@ -104,7 +120,7 @@ is full, or the certificate isn't renewing.
   than a gap can go unnoticed, and an alert can arrive 20 minutes or more
   after the site went down.
 - **It relies on GitHub.** If GitHub Actions is down, nothing checks
-  jove.grandimam.dev. The checks run from GitHub's network, so a problem only some
+  tools.grandimam.net/jove. The checks run from GitHub's network, so a problem only some
   networks see may not show up.
 - **Shorter certificates.** Caddy renews when about a third of a
   certificate's life is left. If the certificates get much shorter, such as

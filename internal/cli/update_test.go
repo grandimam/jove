@@ -219,6 +219,28 @@ func TestUpdateForceReplacesASourceBuild(t *testing.T) {
 	}
 }
 
+func TestUpdateSaysHowToReinstallWhenItCantWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to any directory")
+	}
+	f := &fakeReleases{latest: "v0.3.0", releases: map[string]map[string][]byte{"v0.3.0": release(t, "v0.3.0")}}
+	u, _ := newUpdater(t, f, "v0.2.0")
+	dir := filepath.Dir(u.exe)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+
+	err := u.update(context.Background(), "", false)
+	const want = "reinstall with: curl -fsSL https://tools.grandimam.net/jove/install.sh | sh"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("update: got error %v, want one containing %q", err, want)
+	}
+	if got := installed(t, u); got != "old jove" {
+		t.Errorf("jove was replaced with %q", got)
+	}
+}
+
 func TestNewer(t *testing.T) {
 	for _, tc := range []struct {
 		a, b string

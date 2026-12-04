@@ -1,4 +1,4 @@
-# Checks every 10 minutes that jove.grandimam.dev is up, using deploy/check-uptime.sh
+# Checks every 10 minutes that tools.grandimam.net/jove/ is up, using deploy/check-uptime.sh
 # (`make uptime` runs the same checks locally). A failing check is retried
 # once. If it still fails, the run opens a site outage issue labelled
 # `uptime`, or comments on the one already open, and fails so GitHub emails
@@ -36,6 +36,6 @@ jobs:
       - name: Check Jove installation site
         run: ./deploy/check-uptime.sh --issues
         env:
-          UPTIME_URL: https://jove.grandimam.dev
+          UPTIME_URL: https://tools.grandimam.net/jove/
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

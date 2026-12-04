@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs jove: curl -fsSL https://jove.grandimam.dev/install.sh | sh
+# Installs jove: curl -fsSL https://tools.grandimam.net/jove/install.sh | sh
 #
 # Downloads the release for this OS and CPU from GitHub, checks its SHA-256
 # against the release's checksums, and puts `jove` in /usr/local/bin (or

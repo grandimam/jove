@@ -5,7 +5,9 @@ import { Button } from "@/components/ui/button"
 import board from "../../../docs/assets/board-light.png"
 
 const REPO = "https://github.com/grandimam/jove"
-const INSTALL = "curl -fsSL https://jove.grandimam.dev/install.sh | sh"
+const INSTALL = "curl -fsSL https://tools.grandimam.net/jove/install.sh | sh"
+// The site is served under /jove/ (vite.config.ts), so home is that, not /.
+const HOME = import.meta.env.BASE_URL
 const column = "mx-auto w-full max-w-6xl px-5 sm:px-8"
 const link = "underline underline-offset-4 decoration-border hover:decoration-current"
 
@@ -15,7 +17,7 @@ export function LocalLandingPage() {
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-background focus:p-4">Skip to content</a>
       <header className="border-b">
         <div className={`${column} flex h-20 items-center justify-between gap-5`}>
-          <a href="/" aria-label="Jove home" className="flex items-center gap-2 text-xl"><Logo className="size-8" /><Wordmark /></a>
+          <a href={HOME} aria-label="Jove home" className="flex items-center gap-2 text-xl"><Logo className="size-8" /><Wordmark /></a>
           <nav aria-label="Main navigation" className="flex items-center gap-5 text-sm">
             <a href={REPO} className="text-muted-foreground hover:text-foreground">GitHub</a>
             <Button asChild><a href="#install">Install Jove</a></Button>
@@ -81,7 +83,7 @@ export function LocalLandingPage() {
           </div>
         </section>
       </main>
-      <footer className="border-t py-8"><div className={`${column} flex flex-wrap items-center justify-between gap-5 text-sm text-muted-foreground`}><a href="/" className="flex items-center gap-2 text-foreground"><Logo small className="size-5" /><Wordmark /></a><span>Made by <a href="https://x.com/thegrandimam" className="text-foreground hover:underline">grandimam</a></span><a className="hover:text-foreground" href={REPO}>Source on GitHub</a></div></footer>
+      <footer className="border-t py-8"><div className={`${column} flex flex-wrap items-center justify-between gap-5 text-sm text-muted-foreground`}><a href={HOME} className="flex items-center gap-2 text-foreground"><Logo small className="size-5" /><Wordmark /></a><span>Made by <a href="https://x.com/thegrandimam" className="text-foreground hover:underline">grandimam</a></span><a className="hover:text-foreground" href={REPO}>Source on GitHub</a></div></footer>
     </div>
   )
 }

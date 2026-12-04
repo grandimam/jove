@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://jove.grandimam.dev"><b>jove.grandimam.dev</b></a> ·
+  <a href="https://tools.grandimam.net/jove/"><b>tools.grandimam.net/jove</b></a> ·
   <a href="#local-and-standalone">Run it locally</a> ·
   <a href="#before-you-start-what-jove-can-and-cant-see">What jove can see</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -48,7 +48,7 @@ runner works on one task at a time, so several runners on one project work
 through its queue in parallel. Results arrive as pull requests for you to
 review.
 
-The public website at [jove.grandimam.dev](https://jove.grandimam.dev) is an
+The public website at [tools.grandimam.net/jove](https://tools.grandimam.net/jove/) is an
 installation guide. It does not host your board, tasks or sign-in.
 
 Jove is one open-source binary containing the CLI, runner and server, and
@@ -116,7 +116,7 @@ release's checksums. You can also build from source (see
 [Development](#development)).
 
 ```sh
-curl -fsSL https://jove.grandimam.dev/install.sh | sh
+curl -fsSL https://tools.grandimam.net/jove/install.sh | sh
 ```
 
 To update later, run `jove update`. It installs the latest release the same
@@ -280,7 +280,7 @@ in charge of what gets merged.
 
 Follow along, ask questions or share what you build with it:
 
-- Website: [grandimam.com](https://grandimam.com)
+- Website: [grandimam.net](https://grandimam.net)
 - X: [@thegrandimam](https://x.com/thegrandimam)
 - GitHub: [@grandimam](https://github.com/grandimam)
 
@@ -346,9 +346,13 @@ make site                   # from the repository root: build dist/site
 JOVE_DEPLOY_HOST=ec2-user@<host> JOVE_DEPLOY_KEY=<key.pem> make deploy-site
 ```
 
-`deploy/Caddyfile.site` serves static files at `jove.grandimam.dev` and redirects
-`jove.run` there with HTTP 308, preserving paths and query strings. There is no
-public route to the former hosted app. Deployment
+The site is built to live under `/jove/` and is served at
+`https://tools.grandimam.net/jove/`. A shared gateway on another host forwards
+that path, unchanged, to this site's own host as `jove.origin.grandimam.net`,
+where `deploy/Caddyfile.site` serves the static files. It also redirects the
+former addresses, `jove.grandimam.dev` and `jove.run`, there with HTTP 308,
+preserving paths and query strings. There is no public route to the former
+hosted app. Deployment
 switches the release symlink and reloads Caddy, with rollback if the HTTPS
 check fails. `make deploy` and `make deploy-site` publish the installation
 page. A fresh host is set up once with `deploy/setup-site.sh`.

@@ -30,6 +30,9 @@ import (
 // install.sh downloads from. Tests point it at a fake.
 var releasesURL = "https://github.com/grandimam/jove/releases"
 
+// installCommand reinstalls jove with the installer from the public site.
+const installCommand = "curl -fsSL https://tools.grandimam.net/jove/install.sh | sh"
+
 // maxBinary caps how much of an archive is read as the binary: a release is
 // about 12 MB, so anything near this is not one.
 const maxBinary = 256 << 20
@@ -256,7 +259,7 @@ func (u *updater) install(ctx context.Context, bin []byte, version string) error
 	tmp, err := os.CreateTemp(dir, ".jove-update-*")
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("can't write to %s, where this jove is installed\n  Run `sudo jove update`, or reinstall with: curl -fsSL https://jove.grandimam.dev/install.sh | sh", dir)
+			return fmt.Errorf("can't write to %s, where this jove is installed\n  Run `sudo jove update`, or reinstall with: %s", dir, installCommand)
 		}
 		return fmt.Errorf("couldn't write the new jove next to %s: %w", u.exe, err)
 	}

@@ -12,7 +12,7 @@
 # retry and 2 when the alert issue couldn't be updated.
 #
 # Settings, from the environment:
-#   UPTIME_URL          the site to check (https://jove.grandimam.dev)
+#   UPTIME_URL          the site to check (https://tools.grandimam.net/jove/)
 #   UPTIME_TIMEOUT      seconds each request may take (10)
 #   UPTIME_RETRY_DELAY  seconds to wait before retrying failed checks (30)
 #   UPTIME_CERT_DAYS    fail when the certificate expires within this many days (14)
@@ -22,7 +22,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-base=${UPTIME_URL:-https://jove.grandimam.dev}
+base=${UPTIME_URL:-https://tools.grandimam.net/jove/}
 base=${base%/}
 timeout=${UPTIME_TIMEOUT:-10}
 retry_delay=${UPTIME_RETRY_DELAY:-30}
@@ -49,6 +49,8 @@ done
 hostport=${base#*://}
 hostport=${hostport%%/*}
 host=${hostport%%:*}
+# The host serves other apps too, so the alert names the site: host and path.
+site=${base#*://}
 port=443
 case "$hostport" in *:*) port=${hostport##*:} ;; esac
 
@@ -234,7 +236,7 @@ opened=${open#* }
 if [ ${#failed[@]} -gt 0 ]; then
 	{
 		if [ -z "$issue" ]; then
-			echo "$host failed ${#failed[@]} of ${#names[@]} uptime checks at $now, each retried once:"
+			echo "$site failed ${#failed[@]} of ${#names[@]} uptime checks at $now, each retried once:"
 		else
 			echo "Still failing ${#failed[@]} of ${#names[@]} checks at $now:"
 		fi
@@ -251,9 +253,9 @@ if [ ${#failed[@]} -gt 0 ]; then
 	} >"$tmp/body.md"
 	if [ -z "$issue" ]; then
 		gh_write label create "$label" --color d73a4a --force \
-			--description "$host is down (opened and closed by the uptime workflow)" ||
+			--description "$site is down (opened and closed by the uptime workflow)" ||
 			echo "check-uptime: couldn't create the '$label' label" >&2
-		gh_write issue create --title "$host is down" --label "$label" --body-file "$tmp/body.md" || exit 2
+		gh_write issue create --title "$site is down" --label "$label" --body-file "$tmp/body.md" || exit 2
 	else
 		gh_write issue comment "$issue" --body-file "$tmp/body.md" || exit 2
 	fi
